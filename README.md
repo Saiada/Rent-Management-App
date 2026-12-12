@@ -1,14 +1,17 @@
-# RentSync
-Smart Rent Management & Verification Platform  
-CSE 464 – Mobile App Development | Fall 2026
+# rentley_tenant
 
-## Team
-- Saiada Tun Nesa - 232008612
-- Tasnia Amin Samia - 232008512
-- Hrishika Dhar Tisha - 232008312
-- Rafi Unnecha - 232007412
+A new Flutter project.
 
-## Tech Stack
-- Flutter + Dart
-- Firebase (Auth, Firestore, Storage)
-- Riverpod
+## Getting Started
+
+This project is a starting point for a Flutter application.
+
+A few resources to get you started if this is your first Flutter project:
+
+- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
+- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
+- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+
+For help getting started with Flutter development, view the
+[online documentation](https://docs.flutter.dev/), which offers tutorials,
+samples, guidance on mobile development, and a full API reference.

@@ -1,0 +1,1050 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:local_auth/local_auth.dart';
+
+import '../../../../core/constants/formatters.dart';
+import '../../../../core/models/lease_review_models.dart';
+import '../../../../core/models/tenant_history_models.dart';
+import '../../../../core/routing/app_router.dart';
+import '../../../../core/theme/colors.dart';
+import '../../../../core/widgets/error_view.dart';
+import '../../../../core/widgets/loading_view.dart';
+import '../../history/providers/tenant_history_providers.dart';
+import '../providers/lease_review_providers.dart';
+
+class LeaseReviewScreen extends ConsumerWidget {
+  const LeaseReviewScreen({super.key});
+
+  String _taka(num amount) => '৳${NumberFormat('#,##0').format(amount)}';
+
+  Future<void> _signWithBiometrics(
+      BuildContext context, WidgetRef ref, LeaseReviewData lease) async {
+    final localAuth = LocalAuthentication();
+    try {
+      final authenticated = await localAuth.authenticate(
+        localizedReason:
+            'Scan your fingerprint to digitally sign this lease',
+        options: const AuthenticationOptions(
+          biometricOnly: true,
+          stickyAuth: true,
+        ),
+      );
+      if (!authenticated || !context.mounted) return;
+
+      await ref.read(leaseReviewProvider.notifier).signAsTenant();
+      // NEW UPDATE (Requested Lease Panel)
+      await ref.read(tenantHistoryProvider.notifier).addRequestedLease(
+            RequestedLeaseItem(
+              id: 'req-${lease.id}',
+              propertyId: lease.id,
+              propertyTitle: lease.propertyTitle,
+              address: lease.zoneLabel,
+              ownerId: 'owner-rafiq',
+              landlordName: lease.landlordName,
+              monthlyRent: lease.agreedMonthlyRent.round(),
+              requestedAtLabel: 'Just now',
+              note: 'Signed with biometrics — awaiting landlord countersignature',
+              status: LeaseRequestStatus.pending,
+            ),
+          );
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Lease sent to the landlord. You\'ll be notified when they sign or reject.'),
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Biometrics unavailable on this device/browser. Test on an Android phone with a fingerprint enrolled.'),
+          ),
+        );
+      }
+    }
+  }
+
+  // UPDATED SECTION (Request Negotiation Input Support)
+  Future<void> _requestNegotiation(
+      BuildContext context, WidgetRef ref, LeaseReviewData lease) async {
+    final result = await showDialog<NegotiationRequest>(
+      context: context,
+      builder: (_) => _NegotiationDialog(landlordName: lease.landlordName),
+    );
+
+    if (result == null || !context.mounted) return;
+    await ref.read(leaseReviewProvider.notifier).requestNegotiation(
+          message: result.message,
+          proposedRent: result.proposedRent,
+        );
+    // NEW UPDATE (Requested Lease Panel)
+    final proposedLabel = result.proposedRent != null
+        ? ' (Proposed ${formatBdt(result.proposedRent!)}/mo)'
+        : '';
+    await ref.read(tenantHistoryProvider.notifier).addRequestedLease(
+          RequestedLeaseItem(
+            id: 'req-${lease.id}',
+            propertyId: lease.id,
+            propertyTitle: lease.propertyTitle,
+            address: lease.zoneLabel,
+            ownerId: 'owner-rafiq',
+            landlordName: lease.landlordName,
+            monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
+            requestedAtLabel: 'Just now',
+            note: '${result.message}$proposedLabel',
+            status: LeaseRequestStatus.negotiating,
+          ),
+        );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+          content: Text('Negotiation request sent to ${lease.landlordName}.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(leaseReviewProvider);
+    // UPDATED SECTION (Dark Mode Support & Negotiation Request)
+    final negotiation = ref.watch(negotiationStatusProvider);
+    final negRequest = ref.watch(negotiationRequestProvider);
+    final scheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: AppBar(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: Icon(Icons.arrow_back, color: scheme.onSurface),
+          onPressed: () => context.canPop()
+              ? context.pop()
+              : context.go(AppRoutes.browse), // back goes to Browse
+        ),
+        title: Text(
+          'Lease Review',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              color: scheme.onSurface,
+              fontWeight: FontWeight.bold,
+              fontSize: 18),
+        ),
+      ),
+      body: state.when(
+        loading: () => const LoadingView(),
+        error: (err, _) => ErrorView(
+          message: err.toString(),
+          onRetry: () => ref.read(leaseReviewProvider.notifier).refresh(),
+        ),
+        data: (lease) => RefreshIndicator(
+          color: AppColors.navy,
+          onRefresh: () => ref.read(leaseReviewProvider.notifier).refresh(),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
+            children: [
+              _StatusBanner(lease: lease),
+              if (negotiation != NegotiationStatus.none) ...[
+                const SizedBox(height: 12),
+                _NegotiationBanner(
+                  status: negotiation,
+                  request: negRequest,
+                  landlordName: lease.landlordName,
+                  onDismiss: () => ref
+                      .read(leaseReviewProvider.notifier)
+                      .dismissNegotiation(),
+                ),
+              ],
+              const SizedBox(height: 12),
+              _PropertyTargetCard(lease: lease),
+              const SizedBox(height: 12),
+              _FinancialTiles(lease: lease, taka: _taka),
+              const SizedBox(height: 24),
+              _DeedHeader(lease: lease),
+              const SizedBox(height: 12),
+              for (final clause in lease.clauses) ...[
+                _ClauseCard(clause: clause),
+                const SizedBox(height: 8),
+              ],
+              const SizedBox(height: 12),
+              _SignaturesSection(lease: lease),
+              const SizedBox(height: 24),
+              if (lease.status == LeaseReviewStatus.awaitingTenantSignature) ...[
+                if (negotiation == NegotiationStatus.requested) ...[
+                  _NegotiationPendingCard(landlordName: lease.landlordName),
+                  const SizedBox(height: 8),
+                  _DemoOwnerActions(
+                    onEdit: () => ref
+                        .read(leaseReviewProvider.notifier)
+                        .ownerEditLeaseDemo(),
+                    onReject: () => ref
+                        .read(leaseReviewProvider.notifier)
+                        .ownerRejectNegotiationDemo(),
+                  ),
+                ] else ...[
+                  _SignSection(
+                      onSign: () => _signWithBiometrics(context, ref, lease)),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.navy,
+                        side: const BorderSide(color: AppColors.lightBlue),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: () =>
+                          _requestNegotiation(context, ref, lease),
+                      icon: const Icon(Icons.handshake_outlined),
+                      label: const Text('Request Negotiation'),
+                    ),
+                  ),
+                  if (negotiation == NegotiationStatus.counterOffer) ...[
+                    const SizedBox(height: 8),
+                    _DemoOwnerActions(
+                      onEdit: () => ref
+                          .read(leaseReviewProvider.notifier)
+                          .ownerEditLeaseDemo(),
+                      onReject: () => ref
+                          .read(leaseReviewProvider.notifier)
+                          .ownerRejectNegotiationDemo(),
+                    ),
+                  ],
+                ],
+              ] else
+                const _AwaitingLandlordCard(),
+              const SizedBox(height: 16),
+              const _EncryptedNote(),
+              const SizedBox(height: 24),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NegotiationBanner extends StatelessWidget {
+  final NegotiationStatus status;
+  final NegotiationRequest? request;
+  final String landlordName;
+  final VoidCallback onDismiss;
+  const _NegotiationBanner(
+      {required this.status,
+      this.request,
+      required this.landlordName,
+      required this.onDismiss});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final proposed = request?.proposedRent != null
+        ? ' (Proposed Rent: ${formatBdt(request!.proposedRent!)}/mo)'
+        : '';
+    final reqBody = request != null
+        ? '"${request!.message}"$proposed — sent to $landlordName.'
+        : 'Your profile and NID reference went with the request. $landlordName can edit the lease terms and send them back, or decline.';
+    final (icon, color, title, body) = switch (status) {
+      NegotiationStatus.requested => (
+          Icons.send_outlined,
+          AppColors.lightBlue,
+          'Negotiation request sent',
+          reqBody,
+        ),
+      NegotiationStatus.counterOffer => (
+          Icons.edit_note_rounded,
+          AppColors.greenAccent,
+          'Owner updated the lease',
+          '$landlordName edited the terms and sent the lease back to you. Review the new amounts, then sign — or request negotiation again.'
+        ),
+      NegotiationStatus.rejected => (
+          Icons.cancel_outlined,
+          Colors.orange,
+          'Owner declined to negotiate',
+          '$landlordName kept the current terms. You can sign the lease as-is, or send one more negotiation request.'
+        ),
+      NegotiationStatus.none => (Icons.check, AppColors.navy, '', ''),
+    };
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: scheme.onSurface)),
+                const SizedBox(height: 4),
+                Text(body,
+                    maxLines: 5,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 13,
+                        height: 1.4)),
+              ],
+            ),
+          ),
+          InkWell(
+            onTap: onDismiss,
+            child: Icon(Icons.close,
+                size: 18, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NegotiationPendingCard extends StatelessWidget {
+  final String landlordName;
+  const _NegotiationPendingCard({required this.landlordName});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.hourglass_top_outlined,
+              color: AppColors.lightBlue),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Waiting for $landlordName to respond to your negotiation request.',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppColors.navy, fontSize: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// NEW UPDATE (Request Negotiation Input Dialog)
+class _NegotiationDialog extends StatefulWidget {
+  final String landlordName;
+
+  const _NegotiationDialog({required this.landlordName});
+
+  @override
+  State<_NegotiationDialog> createState() => _NegotiationDialogState();
+}
+
+class _NegotiationDialogState extends State<_NegotiationDialog> {
+  final _rentCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _rentCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Request Lease Edit / Negotiation'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Describe the changes you would like ${widget.landlordName} to review (your profile & NID reference are attached).',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _rentCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: 'Proposed Monthly Rent (BDT, optional)',
+                hintText: 'e.g. 70000',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _noteCtrl,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: 'Your Desired Changes',
+                hintText:
+                    'Type your desired changes (e.g. reduce monthly rent by ৳ 5,000, shift due date to 5th)...',
+                errorText: _errorText,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
+          onPressed: () {
+            final msg = _noteCtrl.text.trim();
+            if (msg.isEmpty) {
+              setState(
+                () => _errorText = 'Please type your desired changes.',
+              );
+              return;
+            }
+            final parsedRent = int.tryParse(_rentCtrl.text.trim());
+            Navigator.pop(
+              context,
+              NegotiationRequest(message: msg, proposedRent: parsedRent),
+            );
+          },
+          child: const Text('Send Request'),
+        ),
+      ],
+    );
+  }
+}
+
+/// DEMO ONLY — these stand in for the OWNER app. Delete when the
+/// backend lands; real responses arrive as push notifications.
+class _DemoOwnerActions extends StatelessWidget {
+  final VoidCallback onEdit;
+  final VoidCallback onReject;
+  const _DemoOwnerActions({required this.onEdit, required this.onReject});
+
+  @override
+  Widget build(BuildContext context) {
+    // UPDATED SECTION (Overflow Guard on Demo Owner Actions)
+    return Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 8,
+      children: [
+        TextButton.icon(
+          onPressed: onEdit,
+          icon: const Icon(Icons.edit_outlined, size: 16),
+          label: const Text('Demo: owner edits lease',
+              style: TextStyle(fontSize: 12)),
+        ),
+        TextButton.icon(
+          onPressed: onReject,
+          icon: const Icon(Icons.cancel_outlined, size: 16),
+          label: const Text('Demo: owner rejects',
+              style: TextStyle(fontSize: 12)),
+        ),
+      ],
+    );
+  }
+}
+
+class _StatusBanner extends StatelessWidget {
+  final LeaseReviewData lease;
+  const _StatusBanner({required this.lease});
+
+  @override
+  Widget build(BuildContext context) {
+    final awaitingMe =
+        lease.status == LeaseReviewStatus.awaitingTenantSignature;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: (awaitingMe ? AppColors.navy : AppColors.lightBlue)
+                  .withOpacity(0.12),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              awaitingMe
+                  ? '● AWAITING YOUR BIOMETRIC SIGNATURE'
+                  : '● SENT TO LANDLORD — AWAITING THEIR SIGNATURE',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: awaitingMe ? AppColors.navy : AppColors.lightBlue,
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.lightBlue.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.shield_outlined,
+                    color: AppColors.navy, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  awaitingMe
+                      ? 'Landlord ${lease.landlordName} has issued this deed for your review. Please review all legal clauses before executing.'
+                      : 'You have signed this deed. It is now with ${lease.landlordName} for review of your profile and NID. You\'ll be notified of their decision.',
+                  maxLines: 5,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: AppColors.navy, fontSize: 14, height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PropertyTargetCard extends StatelessWidget {
+  final LeaseReviewData lease;
+  const _PropertyTargetCard({required this.lease});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.lightBlue.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.apartment_rounded,
+                color: AppColors.navy, size: 24),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'PROPERTY TARGET',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      color: AppColors.mutedText,
+                      fontSize: 11,
+                      letterSpacing: 1),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  lease.propertyTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.navy),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.lightBlue.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              lease.zoneLabel,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  color: AppColors.lightBlue,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FinancialTiles extends StatelessWidget {
+  final LeaseReviewData lease;
+  final String Function(num) taka;
+  const _FinancialTiles({required this.lease, required this.taka});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tile(String label, Widget value, [String? note]) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: AppColors.mutedText, fontSize: 13),
+                ),
+                const SizedBox(height: 4),
+                value,
+                if (note != null)
+                  Text(
+                    note,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: AppColors.mutedText, fontSize: 11),
+                  ),
+              ],
+            ),
+          ),
+        );
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            tile(
+              'Agreed Monthly Rent',
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${taka(lease.agreedMonthlyRent)}/mo',
+                  maxLines: 1,
+                  style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.navy),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            tile(
+              'Security Deposit',
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  taka(lease.securityDeposit),
+                  maxLines: 1,
+                  style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.navy),
+                ),
+              ),
+              lease.depositNote,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            tile(
+              'Tenancy Duration',
+              Text(
+                lease.tenancyDuration,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.navy),
+              ),
+              lease.tenancyPeriod,
+            ),
+            const SizedBox(width: 8),
+            tile(
+              'Rent Payment Window',
+              Text(
+                lease.rentPaymentWindow,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.navy),
+              ),
+              lease.rentPaymentNote,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _DeedHeader extends StatelessWidget {
+  final LeaseReviewData lease;
+  const _DeedHeader({required this.lease});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: AppColors.lightBlue.withOpacity(0.15),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(Icons.gavel_outlined,
+              color: AppColors.navy, size: 24),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          lease.deedTitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: AppColors.navy,
+              letterSpacing: 0.5),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          lease.deedSubtitle,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: AppColors.mutedText, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        Container(width: 48, height: 2, color: AppColors.lightBlue),
+      ],
+    );
+  }
+}
+
+class _ClauseCard extends StatelessWidget {
+  final LeaseClause clause;
+  const _ClauseCard({required this.clause});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${clause.number}  ',
+                style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.navy,
+                    fontSize: 15),
+              ),
+              Expanded(
+                child: Text(
+                  clause.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.navy,
+                      fontSize: 15),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            clause.body,
+            maxLines: 8,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                color: AppColors.mutedText, fontSize: 13, height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SignaturesSection extends StatelessWidget {
+  final LeaseReviewData lease;
+  const _SignaturesSection({required this.lease});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'EXECUTION SIGNATURES',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: AppColors.mutedText,
+                fontSize: 12,
+                letterSpacing: 1,
+                fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 10),
+          for (final sig in lease.signatures)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.pageBackground,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 18,
+                      backgroundColor:
+                          AppColors.lightBlue.withOpacity(0.2),
+                      child: Icon(
+                        sig.role == 'Owner'
+                            ? Icons.verified_outlined
+                            : Icons.fingerprint,
+                        color: AppColors.navy,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            sig.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.navy,
+                                fontSize: 14),
+                          ),
+                          Text(
+                            '${sig.role} • ${sig.methodLabel} ${sig.nidNumber}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: AppColors.mutedText, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _statusChip(sig),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusChip(LeaseSignature sig) {
+    final signed = sig.status == SignatureStatus.signed;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: (signed ? AppColors.greenAccent : AppColors.lightBlue)
+            .withOpacity(0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        signed ? '✓ SIGNED ${sig.dateLabel ?? ''}'.trim() : '⏳ AWAITING',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: signed ? AppColors.greenAccent : AppColors.lightBlue,
+          fontWeight: FontWeight.bold,
+          fontSize: 11,
+        ),
+      ),
+    );
+  }
+}
+
+class _SignSection extends StatelessWidget {
+  final VoidCallback onSign;
+  const _SignSection({required this.onSign});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: 72,
+          height: 72,
+          decoration: const BoxDecoration(
+            color: AppColors.navy,
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(Icons.fingerprint,
+              color: Colors.white, size: 40),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'Cryptographic Smart NID Binding',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: AppColors.navy),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Touching the sensor cryptographically seals this contract with your Smart NID credentials, creating an immutable legal document admissible in Bangladesh Courts.',
+          maxLines: 4,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.mutedText, fontSize: 13),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.navy,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+            onPressed: onSign,
+            icon: const Icon(Icons.fingerprint),
+            label: const Text('Scan Fingerprint to Digitally Sign'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AwaitingLandlordCard extends StatelessWidget {
+  const _AwaitingLandlordCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.hourglass_top_outlined, color: AppColors.lightBlue),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Awaiting landlord signature. You\'ll be notified of their decision.',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppColors.navy, fontSize: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EncryptedNote extends StatelessWidget {
+  const _EncryptedNote();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.lock_outline, size: 16, color: AppColors.mutedText),
+        SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            '256-Bit TLS End-to-End Encrypted Verification',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "rentley-sync",
+          "appId": "1:921213531662:android:2c1b7bd5a5ec21ac066e5f",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "rentley-sync",
+          "configurations": {
+            "android": "1:921213531662:android:2c1b7bd5a5ec21ac066e5f"
+          }
+        }
+      }
+    }
+  }
+}

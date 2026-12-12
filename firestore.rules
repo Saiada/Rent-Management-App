@@ -1,0 +1,835 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (Rentley Rental Management App)
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid} (Firebase Auth UID)
+    // Fields:
+    //   - id: string (required, immutable, == uid)
+    //   - fullName: string (required, 1..100 chars)
+    //   - email: string (required, immutable, valid email, <= 254 chars)
+    //   - accountType: string (required, 'tenant' | 'propertyOwner')
+    //   - roles: list<string> (required, 1..2 items, subset of ['tenant', 'propertyOwner'])
+    //   - phone: string (required, <= 30 chars)
+    //   - avgRating: number (required, 0..5, immutable by self; updated +1 via rating tx)
+    //   - ratingCount: int (required, >= 0, immutable by self; updated +1 via rating tx)
+    //   - profileSetupComplete: bool (required)
+    //   - nid: map | null (required; when map: nidNumber, fullName, fatherName,
+    //       dateOfBirthMillis, frontImagePath, backImagePath)
+    //   - nidNumber: string (required, '' or 10/13/17 digits)
+    //   - nidStatus: string (required, 'not_submitted' | 'submitted')
+    //   - createdAtMillis: int (required, immutable, > 0)
+    //   - updatedAtMillis: int (required, > 0)
+    //
+    // Collection: properties
+    // Document ID: {propertyId}
+    // Fields:
+    //   - id: string (required, immutable, == propertyId)
+    //   - ownerId: string (required, immutable, == request.auth.uid on create)
+    //   - ownerName: string (required, 1..100 chars)
+    //   - title: string (required, 1..120 chars)
+    //   - unitLabel: string (required, 1..60 chars)
+    //   - floorLevel: string (required, <= 40 chars)
+    //   - description: string (required, <= 2000 chars)
+    //   - address: string (required, 1..300 chars)
+    //   - area: string (required, 1..100 chars)
+    //   - bedrooms: int (required, 0..50)
+    //   - bathrooms: int (required, 0..50)
+    //   - balconies: int (required, 0..50)
+    //   - sqft: int (required, 0..100000)
+    //   - amenities: list (required, <= 30 items)
+    //   - photoIds: list (required, <= 15 items)
+    //   - monthlyRent: int (required, 1..10000000)
+    //   - securityDeposit: int (required, 0..50000000)
+    //   - serviceCharge: int (required, 0..1000000)
+    //   - rentDueDay: int (required, 1..28)
+    //   - minDurationMonths: int (required, 1..120)
+    //   - maxDurationMonths: int (required, minDurationMonths..120)
+    //   - noticePeriodDays: int (required, 0..365)
+    //   - tenantPreference: string (required, <= 60 chars)
+    //   - houseRules: string (required, <= 2000 chars)
+    //   - status: string (required, 'available' | 'occupied' | 'archived')
+    //   - activeAgreementId: string | null (required)
+    //   - leaseLinkToken: string (required, 1..128 chars)
+    //   - availableFromMillis: int | null (required)
+    //   - createdAtMillis: int (required, immutable, > 0)
+    //
+    // Collection: applications
+    // Document ID: {applicationId}
+    // Fields:
+    //   - id, propertyId, ownerId, tenantId, tenantName, tenantNidNumber,
+    //     leaseLinkToken, type ('directApply' | 'editRequest'),
+    //     proposedMonthlyRent, proposedDeposit, proposedDurationMonths,
+    //     editNote, occupation, monthlyIncome, householdSize, moveInDateMillis,
+    //     status ('pending' | 'approved' | 'rejected' | 'withdrawn'),
+    //     tenantBiometricConfirmedAtMillis, ownerDecisionAtMillis,
+    //     rejectionReason, agreementId, createdAtMillis
+    //
+    // Collection: agreements
+    // Document ID: {agreementId}
+    // Fields:
+    //   - id, propertyId, propertyTitle, unitLabel, ownerId, ownerName,
+    //     tenantId, tenantName, applicationId, monthlyRent, securityDeposit,
+    //     serviceCharge, rentDueDay, durationMonths, startDateMillis,
+    //     endDateMillis, noticePeriodDays, terms, status,
+    //     tenantConfirmedAtMillis, tenantAuthMethod, ownerConfirmedAtMillis,
+    //     ownerAuthMethod, wasEditedFromRequest, createdAtMillis
+    //
+    // Collection: payments
+    // Document ID: {paymentId}
+    // Fields:
+    //   - id, agreementId, propertyId, propertyTitle, ownerId, tenantId,
+    //     tenantName, billingMonth (YYYY-MM), amount, method, transactionRef,
+    //     proofDocId, status ('pending' | 'confirmed' | 'rejected'),
+    //     submittedAtMillis, reviewedAtMillis, reviewedBy, rejectionReason
+    //
+    // Collection: agreement_month_locks
+    // Document ID: {agreementId}_{YYYY-MM}
+    // Fields:
+    //   - agreementId, billingMonth, paymentId, ownerId, tenantId, confirmedAtMillis
+    //
+    // Collection: ratings
+    // Document ID: {agreementId}_{fromUid}
+    // Fields:
+    //   - agreementId, propertyId, fromUid, fromName, toUid, fromRole,
+    //     score (1..5), facilityScore (null or 1..5), comment, createdAtMillis
+    //
+    // Collection: notifications
+    // Document ID: {notificationId}
+    // Fields:
+    //   - id, recipientUid, type, title, body, targetRoute, entityId,
+    //     isRead, createdAtMillis
+    //
+    // Private Spark-Plan Blob Media Collections (<= 750 KB = 768000 bytes):
+    //   - nid_documents/{uid}: uid, nidNumber, frontBlob, backBlob, updatedAtMillis
+    //   - payment_proofs/{paymentId}: paymentId, agreementId, ownerId, tenantId, imageBlob, updatedAtMillis
+    //   - property_photos/{photoId}: propertyId, ownerId, imageBlob, updatedAtMillis
+    //   - user_avatars/{uid}: uid (optional), imageBlob, updatedAtMillis
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Global Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validOptStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function validOptInt(val, minVal, maxVal) {
+      return val == null || (val is int && val >= minVal && val <= maxVal);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidBdNid(nid) {
+      return nid is string && nid.matches("^(?:\\d{10}|\\d{13}|\\d{17})$");
+    }
+
+    function isValidRole(role) {
+      return role in ['tenant', 'propertyOwner'];
+    }
+
+    function isValidBillingMonth(m) {
+      return m is string && m.matches("^\\d{4}-(?:0[1-9]|1[0-2])$");
+    }
+
+    function maxMediaBytes() {
+      return 768000; // 750 * 1024 bytes
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidNidMap(nidMap) {
+      return nidMap is map &&
+        nidMap.keys().hasAll([
+          'nidNumber', 'fullName', 'fatherName',
+          'dateOfBirthMillis', 'frontImagePath', 'backImagePath'
+        ]) &&
+        nidMap.keys().hasOnly([
+          'nidNumber', 'fullName', 'fatherName',
+          'dateOfBirthMillis', 'frontImagePath', 'backImagePath'
+        ]) &&
+        isValidBdNid(nidMap.nidNumber) &&
+        validStr(nidMap.fullName, 1, 100) &&
+        validStr(nidMap.fatherName, 1, 100) &&
+        (nidMap.dateOfBirthMillis == null || nidMap.dateOfBirthMillis is int) &&
+        validStr(nidMap.frontImagePath, 0, 500) &&
+        validStr(nidMap.backImagePath, 0, 500);
+    }
+
+    function isValidUser(data, uid) {
+      let allowed = [
+        'id', 'fullName', 'email', 'accountType', 'roles', 'phone',
+        'avgRating', 'ratingCount', 'profileSetupComplete', 'nid',
+        'nidNumber', 'nidStatus', 'createdAtMillis', 'updatedAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.id, 1, 128) && data.id == uid &&
+        validStr(data.fullName, 1, 100) &&
+        isValidEmail(data.email) &&
+        isValidRole(data.accountType) &&
+        data.roles is list && data.roles.size() >= 1 && data.roles.size() <= 2 &&
+        data.roles.hasOnly(['tenant', 'propertyOwner']) &&
+        data.accountType in data.roles &&
+        validStr(data.phone, 0, 30) &&
+        data.avgRating is number && data.avgRating >= 0 && data.avgRating <= 5 &&
+        data.ratingCount is int && data.ratingCount >= 0 &&
+        data.profileSetupComplete is bool &&
+        (data.nid == null || isValidNidMap(data.nid)) &&
+        (data.nidNumber == '' || isValidBdNid(data.nidNumber)) &&
+        data.nidStatus in ['not_submitted', 'submitted'] &&
+        data.createdAtMillis is int && data.createdAtMillis > 0 &&
+        data.updatedAtMillis is int && data.updatedAtMillis > 0;
+    }
+
+    function isValidProperty(data, propertyId) {
+      let allowed = [
+        'id', 'ownerId', 'ownerName', 'title', 'unitLabel', 'floorLevel',
+        'description', 'address', 'area', 'bedrooms', 'bathrooms', 'balconies',
+        'sqft', 'amenities', 'photoIds', 'monthlyRent', 'securityDeposit',
+        'serviceCharge', 'rentDueDay', 'minDurationMonths', 'maxDurationMonths',
+        'noticePeriodDays', 'tenantPreference', 'houseRules', 'status',
+        'activeAgreementId', 'leaseLinkToken', 'availableFromMillis',
+        'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.id, 1, 128) && data.id == propertyId &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.ownerName, 1, 100) &&
+        validStr(data.title, 1, 120) &&
+        validStr(data.unitLabel, 1, 60) &&
+        validStr(data.floorLevel, 0, 40) &&
+        validStr(data.description, 0, 2000) &&
+        validStr(data.address, 1, 300) &&
+        validStr(data.area, 1, 100) &&
+        data.bedrooms is int && data.bedrooms >= 0 && data.bedrooms <= 50 &&
+        data.bathrooms is int && data.bathrooms >= 0 && data.bathrooms <= 50 &&
+        data.balconies is int && data.balconies >= 0 && data.balconies <= 50 &&
+        data.sqft is int && data.sqft >= 0 && data.sqft <= 100000 &&
+        data.amenities is list && data.amenities.size() <= 30 &&
+        data.photoIds is list && data.photoIds.size() <= 15 &&
+        data.monthlyRent is int && data.monthlyRent > 0 && data.monthlyRent <= 10000000 &&
+        data.securityDeposit is int && data.securityDeposit >= 0 && data.securityDeposit <= 50000000 &&
+        data.serviceCharge is int && data.serviceCharge >= 0 && data.serviceCharge <= 1000000 &&
+        data.rentDueDay is int && data.rentDueDay >= 1 && data.rentDueDay <= 28 &&
+        data.minDurationMonths is int && data.minDurationMonths >= 1 && data.minDurationMonths <= 120 &&
+        data.maxDurationMonths is int && data.maxDurationMonths >= data.minDurationMonths && data.maxDurationMonths <= 120 &&
+        data.noticePeriodDays is int && data.noticePeriodDays >= 0 && data.noticePeriodDays <= 365 &&
+        validStr(data.tenantPreference, 0, 60) &&
+        validStr(data.houseRules, 0, 2000) &&
+        data.status in ['available', 'occupied', 'archived'] &&
+        validOptStr(data.activeAgreementId, 128) &&
+        validStr(data.leaseLinkToken, 1, 128) &&
+        validOptInt(data.availableFromMillis, 1, 9999999999999) &&
+        data.createdAtMillis is int && data.createdAtMillis > 0;
+    }
+
+    function isValidApplication(data, applicationId) {
+      let allowed = [
+        'id', 'propertyId', 'ownerId', 'tenantId', 'tenantName',
+        'tenantNidNumber', 'leaseLinkToken', 'type', 'proposedMonthlyRent',
+        'proposedDeposit', 'proposedDurationMonths', 'editNote', 'occupation',
+        'monthlyIncome', 'householdSize', 'moveInDateMillis', 'status',
+        'tenantBiometricConfirmedAtMillis', 'ownerDecisionAtMillis',
+        'rejectionReason', 'agreementId', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.id, 1, 128) && data.id == applicationId &&
+        validStr(data.propertyId, 1, 128) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.tenantId, 1, 128) &&
+        data.tenantId != data.ownerId &&
+        validStr(data.tenantName, 1, 100) &&
+        validStr(data.tenantNidNumber, 0, 20) &&
+        validStr(data.leaseLinkToken, 0, 128) &&
+        data.type in ['directApply', 'editRequest'] &&
+        validOptInt(data.proposedMonthlyRent, 1, 10000000) &&
+        validOptInt(data.proposedDeposit, 0, 50000000) &&
+        validOptInt(data.proposedDurationMonths, 1, 120) &&
+        validStr(data.editNote, 0, 1000) &&
+        (data.type != 'editRequest' || data.editNote.size() > 0) &&
+        validStr(data.occupation, 0, 120) &&
+        validOptInt(data.monthlyIncome, 0, 100000000) &&
+        validStr(data.householdSize, 0, 60) &&
+        validOptInt(data.moveInDateMillis, 1, 9999999999999) &&
+        data.status in ['pending', 'approved', 'rejected', 'withdrawn'] &&
+        validOptInt(data.tenantBiometricConfirmedAtMillis, 1, 9999999999999) &&
+        validOptInt(data.ownerDecisionAtMillis, 1, 9999999999999) &&
+        validOptStr(data.rejectionReason, 500) &&
+        validOptStr(data.agreementId, 128) &&
+        data.createdAtMillis is int && data.createdAtMillis > 0;
+    }
+
+    function isValidAgreement(data, agreementId) {
+      let allowed = [
+        'id', 'propertyId', 'propertyTitle', 'unitLabel', 'ownerId',
+        'ownerName', 'tenantId', 'tenantName', 'applicationId', 'monthlyRent',
+        'securityDeposit', 'serviceCharge', 'rentDueDay', 'durationMonths',
+        'startDateMillis', 'endDateMillis', 'noticePeriodDays', 'terms',
+        'status', 'tenantConfirmedAtMillis', 'tenantAuthMethod',
+        'ownerConfirmedAtMillis', 'ownerAuthMethod', 'wasEditedFromRequest',
+        'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.id, 1, 128) && data.id == agreementId &&
+        validStr(data.propertyId, 1, 128) &&
+        validStr(data.propertyTitle, 1, 150) &&
+        validStr(data.unitLabel, 0, 60) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.ownerName, 1, 100) &&
+        validStr(data.tenantId, 1, 128) &&
+        data.ownerId != data.tenantId &&
+        validStr(data.tenantName, 1, 100) &&
+        validOptStr(data.applicationId, 128) &&
+        data.monthlyRent is int && data.monthlyRent > 0 && data.monthlyRent <= 10000000 &&
+        data.securityDeposit is int && data.securityDeposit >= 0 && data.securityDeposit <= 50000000 &&
+        data.serviceCharge is int && data.serviceCharge >= 0 && data.serviceCharge <= 1000000 &&
+        data.rentDueDay is int && data.rentDueDay >= 1 && data.rentDueDay <= 28 &&
+        data.durationMonths is int && data.durationMonths >= 1 && data.durationMonths <= 120 &&
+        data.startDateMillis is int && data.startDateMillis > 0 &&
+        data.endDateMillis is int && data.endDateMillis > data.startDateMillis &&
+        data.noticePeriodDays is int && data.noticePeriodDays >= 0 && data.noticePeriodDays <= 365 &&
+        data.terms is list && data.terms.size() <= 50 &&
+        data.status in ['pendingTenant', 'pendingOwner', 'active', 'completed', 'terminated', 'rejected'] &&
+        validOptInt(data.tenantConfirmedAtMillis, 1, 9999999999999) &&
+        validOptStr(data.tenantAuthMethod, 40) &&
+        validOptInt(data.ownerConfirmedAtMillis, 1, 9999999999999) &&
+        validOptStr(data.ownerAuthMethod, 40) &&
+        data.wasEditedFromRequest is bool &&
+        data.createdAtMillis is int && data.createdAtMillis > 0;
+    }
+
+    function isValidPayment(data, paymentId) {
+      let allowed = [
+        'id', 'agreementId', 'propertyId', 'propertyTitle', 'ownerId',
+        'tenantId', 'tenantName', 'billingMonth', 'amount', 'method',
+        'transactionRef', 'proofDocId', 'status', 'submittedAtMillis',
+        'reviewedAtMillis', 'reviewedBy', 'rejectionReason'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.id, 1, 128) && data.id == paymentId &&
+        validStr(data.agreementId, 1, 128) &&
+        validStr(data.propertyId, 1, 128) &&
+        validStr(data.propertyTitle, 0, 150) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.tenantId, 1, 128) &&
+        data.ownerId != data.tenantId &&
+        validStr(data.tenantName, 0, 100) &&
+        isValidBillingMonth(data.billingMonth) &&
+        data.amount is int && data.amount > 0 && data.amount <= 10000000 &&
+        data.method in ['bkash', 'nagad', 'bank', 'cash'] &&
+        validStr(data.transactionRef, 0, 120) &&
+        validStr(data.proofDocId, 0, 128) &&
+        data.status in ['pending', 'confirmed', 'rejected'] &&
+        data.submittedAtMillis is int && data.submittedAtMillis > 0 &&
+        validOptInt(data.reviewedAtMillis, 1, 9999999999999) &&
+        validOptStr(data.reviewedBy, 128) &&
+        validOptStr(data.rejectionReason, 500);
+    }
+
+    function isValidMonthLock(data, lockId) {
+      let allowed = [
+        'agreementId', 'billingMonth', 'paymentId',
+        'ownerId', 'tenantId', 'confirmedAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.agreementId, 1, 128) &&
+        isValidBillingMonth(data.billingMonth) &&
+        lockId == data.agreementId + '_' + data.billingMonth &&
+        validStr(data.paymentId, 1, 128) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.tenantId, 1, 128) &&
+        data.ownerId != data.tenantId &&
+        data.confirmedAtMillis is int && data.confirmedAtMillis > 0;
+    }
+
+    function isValidRating(data, ratingId) {
+      let allowed = [
+        'agreementId', 'propertyId', 'fromUid', 'fromName',
+        'toUid', 'fromRole', 'score', 'facilityScore', 'comment',
+        'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.agreementId, 1, 128) &&
+        validStr(data.propertyId, 1, 128) &&
+        validStr(data.fromUid, 1, 128) &&
+        ratingId == data.agreementId + '_' + data.fromUid &&
+        validStr(data.fromName, 0, 100) &&
+        validStr(data.toUid, 1, 128) &&
+        data.fromUid != data.toUid &&
+        isValidRole(data.fromRole) &&
+        data.score is int && data.score >= 1 && data.score <= 5 &&
+        validOptInt(data.facilityScore, 1, 5) &&
+        validStr(data.comment, 1, 1000) &&
+        data.createdAtMillis is int && data.createdAtMillis > 0;
+    }
+
+    function isValidNotification(data, notificationId) {
+      let allowed = [
+        'id', 'recipientUid', 'type', 'title', 'body',
+        'targetRoute', 'entityId', 'isRead', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.id, 1, 128) && data.id == notificationId &&
+        validStr(data.recipientUid, 1, 128) &&
+        data.type in ['application', 'editRequest', 'agreement', 'payment', 'reminder'] &&
+        validStr(data.title, 1, 150) &&
+        validStr(data.body, 1, 1000) &&
+        validOptStr(data.targetRoute, 200) &&
+        validOptStr(data.entityId, 128) &&
+        data.isRead is bool &&
+        data.createdAtMillis is int && data.createdAtMillis > 0;
+    }
+
+    function isValidNidDocument(data, uid) {
+      let allowed = ['uid', 'nidNumber', 'frontBlob', 'backBlob', 'updatedAtMillis'];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(['uid', 'nidNumber', 'updatedAtMillis']) &&
+        validStr(data.uid, 1, 128) && data.uid == uid &&
+        isValidBdNid(data.nidNumber) &&
+        ('frontBlob' in data || 'backBlob' in data) &&
+        (!('frontBlob' in data) || (data.frontBlob is bytes && data.frontBlob.size() > 0 && data.frontBlob.size() <= maxMediaBytes())) &&
+        (!('backBlob' in data) || (data.backBlob is bytes && data.backBlob.size() > 0 && data.backBlob.size() <= maxMediaBytes())) &&
+        data.updatedAtMillis is int && data.updatedAtMillis > 0;
+    }
+
+    function isValidPaymentProof(data, paymentId) {
+      let allowed = [
+        'paymentId', 'agreementId', 'ownerId', 'tenantId',
+        'imageBlob', 'updatedAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.paymentId, 1, 128) && data.paymentId == paymentId &&
+        validStr(data.agreementId, 1, 128) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.tenantId, 1, 128) &&
+        data.ownerId != data.tenantId &&
+        data.imageBlob is bytes && data.imageBlob.size() > 0 && data.imageBlob.size() <= maxMediaBytes() &&
+        data.updatedAtMillis is int && data.updatedAtMillis > 0;
+    }
+
+    function isValidPropertyPhoto(data) {
+      let allowed = ['propertyId', 'ownerId', 'imageBlob', 'updatedAtMillis'];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        validStr(data.propertyId, 1, 128) &&
+        validStr(data.ownerId, 1, 128) &&
+        data.imageBlob is bytes && data.imageBlob.size() > 0 && data.imageBlob.size() <= maxMediaBytes() &&
+        data.updatedAtMillis is int && data.updatedAtMillis > 0;
+    }
+
+    function isValidUserAvatar(data, uid) {
+      let allowed = ['uid', 'imageBlob', 'updatedAtMillis'];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(['imageBlob', 'updatedAtMillis']) &&
+        (!('uid' in data) || (validStr(data.uid, 1, 128) && data.uid == uid)) &&
+        data.imageBlob is bytes && data.imageBlob.size() > 0 && data.imageBlob.size() <= maxMediaBytes() &&
+        data.updatedAtMillis is int && data.updatedAtMillis > 0;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Users
+    // NOTE: Authenticated `get` supports counterparty profile & rating tx reads.
+    // `list` is bounded to `limit <= 1` for exact NID lookup (`findTenantByExactNid`),
+    // preventing bulk enumeration of users. For full PII hardening in production,
+    // move `email`/`phone`/`nid` into a `users/{uid}/private/profile` subcollection
+    // and aggregate `avgRating`/`ratingCount` via Cloud Functions.
+    match /users/{uid} {
+      allow get: if isAuthenticated();
+      allow list: if isAuthenticated() && (
+        resource.id == request.auth.uid ||
+        (request.query.limit is int && request.query.limit <= 1)
+      );
+
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        request.resource.data.avgRating == 0 &&
+        request.resource.data.ratingCount == 0 &&
+        (!(request.auth.token.email is string) ||
+          request.resource.data.email.lower() == request.auth.token.email.lower());
+
+      allow update: if isAuthenticated() &&
+        isValidUser(request.resource.data, uid) &&
+        (
+          // Profile owner edits: cannot modify immutable fields or tamper with ratings
+          (isOwner(uid) &&
+            areImmutableFieldsUnchanged([
+              'id', 'email', 'createdAtMillis', 'avgRating', 'ratingCount'
+            ])) ||
+          // Counterparty rating transaction: only updates avgRating and ratingCount (+1)
+          (!isOwner(uid) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'avgRating', 'ratingCount'
+            ]) &&
+            request.resource.data.ratingCount == resource.data.ratingCount + 1)
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. Properties
+    match /properties/{propertyId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidProperty(request.resource.data, propertyId) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.status == 'available' &&
+        request.resource.data.activeAgreementId == null &&
+        request.resource.data.monthlyRent > 0;
+
+      allow update: if isAuthenticated() &&
+        isValidProperty(request.resource.data, propertyId) &&
+        resource.data.ownerId == request.auth.uid &&
+        areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAtMillis']) &&
+        (
+          // Normal property detail edit without changing lease binding
+          (request.resource.data.status == resource.data.status &&
+            request.resource.data.activeAgreementId == resource.data.activeAgreementId) ||
+          // Activate agreement on available property inside owner approval tx
+          (resource.data.status == 'available' &&
+            resource.data.activeAgreementId == null &&
+            request.resource.data.status == 'occupied' &&
+            request.resource.data.activeAgreementId is string &&
+            request.resource.data.activeAgreementId.size() > 0) ||
+          // Release property when active agreement is completed or terminated
+          (resource.data.status == 'occupied' &&
+            resource.data.activeAgreementId is string &&
+            request.resource.data.status == 'available' &&
+            request.resource.data.activeAgreementId == null) ||
+          // Archive or restore an unoccupied property (never archive while occupied)
+          (resource.data.status != 'occupied' &&
+            resource.data.activeAgreementId == null &&
+            request.resource.data.status in ['available', 'archived'] &&
+            request.resource.data.activeAgreementId == null)
+        );
+
+      allow delete: if false;
+    }
+
+    // 3. Rental Applications
+    match /applications/{applicationId} {
+      allow read: if isAuthenticated() && (
+        resource.data.tenantId == request.auth.uid ||
+        resource.data.ownerId == request.auth.uid
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidApplication(request.resource.data, applicationId) &&
+        request.resource.data.tenantId == request.auth.uid &&
+        request.resource.data.tenantId != request.resource.data.ownerId &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.agreementId == null &&
+        request.resource.data.ownerDecisionAtMillis == null &&
+        request.resource.data.rejectionReason == null &&
+        get(/databases/$(database)/documents/properties/$(request.resource.data.propertyId)).data.status == 'available' &&
+        get(/databases/$(database)/documents/properties/$(request.resource.data.propertyId)).data.activeAgreementId == null &&
+        get(/databases/$(database)/documents/properties/$(request.resource.data.propertyId)).data.ownerId == request.resource.data.ownerId;
+
+      allow update: if isAuthenticated() &&
+        isValidApplication(request.resource.data, applicationId) &&
+        resource.data.status == 'pending' &&
+        areImmutableFieldsUnchanged([
+          'id', 'propertyId', 'ownerId', 'tenantId', 'tenantName',
+          'tenantNidNumber', 'leaseLinkToken', 'type', 'proposedMonthlyRent',
+          'proposedDeposit', 'proposedDurationMonths', 'editNote', 'occupation',
+          'monthlyIncome', 'householdSize', 'moveInDateMillis',
+          'tenantBiometricConfirmedAtMillis', 'createdAtMillis'
+        ]) &&
+        (
+          // Tenant withdraws their own pending application
+          (resource.data.tenantId == request.auth.uid &&
+            request.resource.data.status == 'withdrawn' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])) ||
+          // Owner approves pending application
+          (resource.data.ownerId == request.auth.uid &&
+            request.resource.data.status == 'approved' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'agreementId', 'ownerDecisionAtMillis'
+            ]) &&
+            request.resource.data.agreementId is string &&
+            request.resource.data.agreementId.size() > 0 &&
+            request.resource.data.ownerDecisionAtMillis is int) ||
+          // Owner rejects pending application with reason
+          (resource.data.ownerId == request.auth.uid &&
+            request.resource.data.status == 'rejected' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'rejectionReason', 'ownerDecisionAtMillis'
+            ]) &&
+            request.resource.data.rejectionReason is string &&
+            request.resource.data.rejectionReason.size() > 0 &&
+            request.resource.data.ownerDecisionAtMillis is int)
+        );
+
+      allow delete: if false;
+    }
+
+    // 4. Rental Agreements
+    match /agreements/{agreementId} {
+      allow read: if isAuthenticated() && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.tenantId == request.auth.uid
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidAgreement(request.resource.data, agreementId) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.ownerId != request.resource.data.tenantId &&
+        request.resource.data.monthlyRent > 0 &&
+        request.resource.data.status in ['pendingTenant', 'pendingOwner', 'active'] &&
+        get(/databases/$(database)/documents/properties/$(request.resource.data.propertyId)).data.ownerId == request.auth.uid &&
+        get(/databases/$(database)/documents/properties/$(request.resource.data.propertyId)).data.status == 'available' &&
+        get(/databases/$(database)/documents/properties/$(request.resource.data.propertyId)).data.activeAgreementId == null;
+
+      allow update: if isAuthenticated() &&
+        isValidAgreement(request.resource.data, agreementId) &&
+        resource.data.ownerId == request.auth.uid &&
+        areImmutableFieldsUnchanged([
+          'id', 'propertyId', 'ownerId', 'tenantId', 'applicationId',
+          'monthlyRent', 'securityDeposit', 'serviceCharge', 'createdAtMillis'
+        ]) &&
+        (
+          // Only owner can close an active agreement as completed or terminated
+          (resource.data.status == 'active' &&
+            request.resource.data.status in ['completed', 'terminated'] &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])) ||
+          // Pre-activation owner adjustments before status becomes active
+          (resource.data.status in ['pendingTenant', 'pendingOwner'] &&
+            request.resource.data.status in ['pendingTenant', 'pendingOwner', 'active', 'rejected'])
+        );
+
+      allow delete: if false;
+    }
+
+    // 5. Rent Payments
+    match /payments/{paymentId} {
+      allow read: if isAuthenticated() && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.tenantId == request.auth.uid
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidPayment(request.resource.data, paymentId) &&
+        request.resource.data.tenantId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.reviewedAtMillis == null &&
+        request.resource.data.reviewedBy == null &&
+        request.resource.data.rejectionReason == null &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.status == 'active' &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.tenantId == request.auth.uid &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.ownerId == request.resource.data.ownerId &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.propertyId == request.resource.data.propertyId;
+
+      allow update: if isAuthenticated() &&
+        isValidPayment(request.resource.data, paymentId) &&
+        resource.data.ownerId == request.auth.uid &&
+        resource.data.status == 'pending' &&
+        areImmutableFieldsUnchanged([
+          'id', 'agreementId', 'propertyId', 'propertyTitle', 'ownerId',
+          'tenantId', 'tenantName', 'billingMonth', 'amount', 'method',
+          'transactionRef', 'proofDocId', 'submittedAtMillis'
+        ]) &&
+        request.resource.data.reviewedAtMillis is int &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        (
+          // Confirm payment alongside atomic agreement_month_locks creation
+          (request.resource.data.status == 'confirmed' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'reviewedAtMillis', 'reviewedBy'
+            ]) &&
+            existsAfter(/databases/$(database)/documents/agreement_month_locks/$(resource.data.agreementId + '_' + resource.data.billingMonth))) ||
+          // Reject payment with mandatory non-empty reason
+          (request.resource.data.status == 'rejected' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'rejectionReason', 'reviewedAtMillis', 'reviewedBy'
+            ]) &&
+            request.resource.data.rejectionReason is string &&
+            request.resource.data.rejectionReason.size() > 0)
+        );
+
+      allow delete: if false;
+    }
+
+    // 6. Agreement Month Locks (prevents double-confirming the same billing month)
+    match /agreement_month_locks/{lockId} {
+      allow read: if isAuthenticated() && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.tenantId == request.auth.uid
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidMonthLock(request.resource.data, lockId) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        !exists(/databases/$(database)/documents/agreement_month_locks/$(lockId)) &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.ownerId == request.auth.uid &&
+        get(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.ownerId == request.auth.uid &&
+        get(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.agreementId == request.resource.data.agreementId &&
+        get(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.billingMonth == request.resource.data.billingMonth;
+
+      allow update, delete: if false;
+    }
+
+    // 7. Ratings (create-once per party per agreement)
+    match /ratings/{ratingId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidRating(request.resource.data, ratingId) &&
+        request.resource.data.fromUid == request.auth.uid &&
+        !exists(/databases/$(database)/documents/ratings/$(ratingId)) &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.status in ['active', 'completed'] &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.propertyId == request.resource.data.propertyId &&
+        (
+          (request.auth.uid == get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.ownerId &&
+            request.resource.data.toUid == get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.tenantId &&
+            request.resource.data.fromRole == 'propertyOwner') ||
+          (request.auth.uid == get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.tenantId &&
+            request.resource.data.toUid == get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.ownerId &&
+            request.resource.data.fromRole == 'tenant')
+        );
+
+      allow update, delete: if false;
+    }
+
+    // 8. Notifications
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() &&
+        resource.data.recipientUid == request.auth.uid;
+
+      allow create: if isAuthenticated() &&
+        isValidNotification(request.resource.data, notificationId) &&
+        request.resource.data.isRead == false &&
+        exists(/databases/$(database)/documents/users/$(request.resource.data.recipientUid));
+
+      allow update: if isAuthenticated() &&
+        isValidNotification(request.resource.data, notificationId) &&
+        resource.data.recipientUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+        request.resource.data.isRead == true;
+
+      allow delete: if false;
+    }
+
+    // 9. Private Firestore Blob Media Collections (Spark Plan)
+
+    // NID front/back images: strictly scoped to the document owner `{uid}`.
+    // Limitation: Firestore Security Rules cannot run dynamic collection queries
+    // against `applications` or `agreements` to verify whether an Owner has an
+    // active relationship with `{uid}`. To grant Owners read access safely in the
+    // future, add an `authorizedOwnerIds` list/map field or per-agreement grant doc.
+    match /nid_documents/{uid} {
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid) &&
+        isValidNidDocument(request.resource.data, uid);
+
+      allow update: if isOwner(uid) &&
+        isValidNidDocument(request.resource.data, uid) &&
+        areImmutableFieldsUnchanged(['uid']);
+
+      allow delete: if false;
+    }
+
+    // Payment proof screenshots: strictly readable by tenant or owner; create-once by tenant.
+    match /payment_proofs/{paymentId} {
+      allow read: if isAuthenticated() && (
+        resource.data.tenantId == request.auth.uid ||
+        resource.data.ownerId == request.auth.uid
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidPaymentProof(request.resource.data, paymentId) &&
+        request.resource.data.tenantId == request.auth.uid &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.status == 'active' &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.tenantId == request.auth.uid &&
+        get(/databases/$(database)/documents/agreements/$(request.resource.data.agreementId)).data.ownerId == request.resource.data.ownerId;
+
+      allow update, delete: if false;
+    }
+
+    // Property photos: authenticated read; owner create/update/delete.
+    match /property_photos/{photoId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidPropertyPhoto(request.resource.data) &&
+        request.resource.data.ownerId == request.auth.uid;
+
+      allow update: if isAuthenticated() &&
+        isValidPropertyPhoto(request.resource.data) &&
+        resource.data.ownerId == request.auth.uid &&
+        areImmutableFieldsUnchanged(['propertyId', 'ownerId']);
+
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid;
+    }
+
+    // User avatars: authenticated read; owner write/delete.
+    match /user_avatars/{uid} {
+      allow read: if isAuthenticated();
+
+      allow create: if isOwner(uid) &&
+        isValidUserAvatar(request.resource.data, uid);
+
+      allow update: if isOwner(uid) &&
+        isValidUserAvatar(request.resource.data, uid) &&
+        (!('uid' in resource.data) || areImmutableFieldsUnchanged(['uid']));
+
+      allow delete: if isOwner(uid);
+    }
+
+    // Default deny all other paths and subcollections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

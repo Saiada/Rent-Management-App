@@ -1,0 +1,108 @@
+import '../../../../core/constants/demo_account.dart';
+import '../../../../core/models/tenant_history_models.dart';
+
+abstract class TenantHistoryRepository {
+  Future<TenantHistoryData> getHistory(String tenantId);
+}
+
+// TEMPORARY — backend teammate swaps in FirebaseTenantHistoryRepository
+// and changes ONE line in tenant_history_providers.dart.
+class MockTenantHistoryRepository implements TenantHistoryRepository {
+  @override
+  Future<TenantHistoryData> getHistory(String tenantId) async {
+    await Future.delayed(const Duration(milliseconds: 500));
+
+    // NEW UPDATE (Single Demo Account vs Clean User State)
+    if (!isDemoAccount(tenantId)) {
+      return const TenantHistoryData(
+        activeLease: null,
+        pastTenancies: [],
+        payments: [],
+        requestedLeases: [],
+      );
+    }
+
+    return TenantHistoryData(
+      activeLease: ActiveLeaseInfo(
+        title: 'Skyline Terrace • Apt 5C',
+        address: 'Road 11, Block D, Banani, Dhaka',
+        landlordName: 'Engr. Rafiqul Islam',
+        landlordRating: 4.92,
+        photoUrl: '',
+        monthlyRent: 75000,
+        escrowDeposit: 150000,
+        leaseStart: DateTime(2026, 5, 1),
+        leaseEnd: DateTime(2027, 4, 30),
+      ),
+      pastTenancies: const [
+        PastTenancy(
+          title: 'House 14 Dhanmondi',
+          address: 'Road 14, Dhanmondi, Dhaka',
+          periodLabel: '2023 – 2025',
+          durationLabel: '24 mos completed',
+          depositReturned: true,
+        ),
+        PastTenancy(
+          title: 'Apt 3B Banani DOHS',
+          address: 'Road 9, Banani DOHS, Dhaka',
+          periodLabel: '2021 – 2023',
+          durationLabel: '24 mos completed',
+          depositReturned: true,
+        ),
+      ],
+      payments: const [
+        PaymentHistoryItem(
+          id: 'pay-h1',
+          amountLabel: '৳83,000',
+          dateLabel: '01 Nov 2026, 10:15 AM',
+          methodLabel: 'Digital Proof • CityTouch #CTX9948201',
+          isCash: false,
+          status: PaymentStatusKind.approved,
+        ),
+        PaymentHistoryItem(
+          id: 'pay-h2',
+          amountLabel: '৳83,000',
+          dateLabel: '05 Oct 2026, 06:40 PM',
+          methodLabel: 'Cash Handover',
+          isCash: true,
+          status: PaymentStatusKind.cashConfirmed,
+        ),
+        PaymentHistoryItem(
+          id: 'pay-h3',
+          amountLabel: '৳83,000',
+          dateLabel: '01 Sep 2026, 11:05 AM',
+          methodLabel: 'Digital Proof • bKash TrxID 9HX22K1LMN',
+          isCash: false,
+          status: PaymentStatusKind.approved,
+        ),
+      ],
+      // NEW UPDATE (Requested Lease Panel)
+      requestedLeases: const [
+        RequestedLeaseItem(
+          id: 'req-demo-1',
+          propertyId: 'prop-lakeview-4a',
+          propertyTitle: 'Lakeview Heights • Apt 4A',
+          address: 'Road 7, Gulshan 1, Dhaka',
+          ownerId: 'owner-farhana',
+          landlordName: 'Farhana Chowdhury',
+          monthlyRent: 62000,
+          requestedAtLabel: '02 Dec 2026',
+          note: 'Requested move-in from 1st January',
+          status: LeaseRequestStatus.pending,
+        ),
+        RequestedLeaseItem(
+          id: 'req-demo-2',
+          propertyId: 'prop-gulshan-3b',
+          propertyTitle: 'Gulshan Residence • Flat 3B',
+          address: 'Road 71, Gulshan 2, Dhaka',
+          ownerId: 'owner-karim',
+          landlordName: 'Dr. M. Karim',
+          monthlyRent: 85000,
+          requestedAtLabel: '03 Dec 2026',
+          note: 'Proposed ৳ 80,000/mo via Request Negotiation',
+          status: LeaseRequestStatus.negotiating,
+        ),
+      ],
+    );
+  }
+}

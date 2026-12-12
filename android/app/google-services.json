@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "921213531662",
+    "project_id": "rentley-sync",
+    "storage_bucket": "rentley-sync.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:921213531662:android:2c1b7bd5a5ec21ac066e5f",
+        "android_client_info": {
+          "package_name": "com.rentley.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "921213531662-nacgatoe0fae8orae39md3aj3plhipf0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.rentley.app",
+            "certificate_hash": "1a33bae6cbbd95e78bddd6ed40a6c6887fd10089"
+          }
+        },
+        {
+          "client_id": "921213531662-ptv74iab456fhpsemlog2vcq3ila7u3c.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBvCKZ_EyCikjZMmt08MynO9F0SUNH4Irs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "921213531662-ptv74iab456fhpsemlog2vcq3ila7u3c.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

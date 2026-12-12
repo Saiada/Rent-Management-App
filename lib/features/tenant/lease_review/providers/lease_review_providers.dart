@@ -1,0 +1,107 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/models/lease_review_models.dart';
+import 'lease_review_repository.dart';
+
+// When Firebase is ready: swap MockLeaseReviewRepository for
+// FirebaseLeaseReviewRepository here. That is the ONLY change needed.
+final leaseReviewRepositoryProvider = Provider<LeaseReviewRepository>((ref) {
+  return MockLeaseReviewRepository();
+});
+
+/// Negotiation lifecycle for the CURRENT lease document.
+/// none → requested → (counterOffer | rejected) → none.
+enum NegotiationStatus { none, requested, counterOffer, rejected }
+
+// NEW UPDATE (Request Negotiation State)
+class NegotiationRequest {
+  final String message;
+  final int? proposedRent;
+
+  const NegotiationRequest({required this.message, this.proposedRent});
+}
+
+final negotiationStatusProvider =
+    StateProvider<NegotiationStatus>((ref) => NegotiationStatus.none);
+
+// NEW UPDATE (Request Negotiation State)
+final negotiationRequestProvider =
+    StateProvider<NegotiationRequest?>((ref) => null);
+
+final leaseReviewProvider =
+    AsyncNotifierProvider<LeaseReviewNotifier, LeaseReviewData>(
+  LeaseReviewNotifier.new,
+);
+
+class LeaseReviewNotifier extends AsyncNotifier<LeaseReviewData> {
+  @override
+  Future<LeaseReviewData> build() {
+    final repo = ref.watch(leaseReviewRepositoryProvider);
+    return repo.getLeaseReview();
+  }
+
+  Future<void> refresh() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() {
+      return ref.read(leaseReviewRepositoryProvider).getLeaseReview();
+    });
+  }
+
+  Future<void> signAsTenant() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() {
+      return ref.read(leaseReviewRepositoryProvider).signAsTenant();
+    });
+    if (!state.hasError) {
+      ref.read(negotiationStatusProvider.notifier).state =
+          NegotiationStatus.none;
+      ref.read(negotiationRequestProvider.notifier).state = null;
+    }
+  }
+
+  // UPDATED SECTION (Request Negotiation Input Support)
+  /// Tenant asks to negotiate with an explicit message and optional proposed rent.
+  Future<void> requestNegotiation({
+    required String message,
+    int? proposedRent,
+  }) async {
+    await AsyncValue.guard(() {
+      return ref.read(leaseReviewRepositoryProvider).requestNegotiation();
+    });
+    ref.read(negotiationRequestProvider.notifier).state = NegotiationRequest(
+      message: message,
+      proposedRent: proposedRent,
+    );
+    ref.read(negotiationStatusProvider.notifier).state =
+        NegotiationStatus.requested;
+  }
+
+  /// DEMO ONLY — stands in for the owner app choosing "Edit lease".
+  Future<void> ownerEditLeaseDemo() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() {
+      return ref.read(leaseReviewRepositoryProvider).ownerEditLease();
+    });
+    if (!state.hasError) {
+      ref.read(negotiationStatusProvider.notifier).state =
+          NegotiationStatus.counterOffer;
+    }
+  }
+
+  /// DEMO ONLY — stands in for the owner app choosing "Reject request".
+  Future<void> ownerRejectNegotiationDemo() async {
+    await AsyncValue.guard(() {
+      return ref
+          .read(leaseReviewRepositoryProvider)
+          .ownerRejectNegotiation();
+    });
+    ref.read(negotiationStatusProvider.notifier).state =
+        NegotiationStatus.rejected;
+  }
+
+  void dismissNegotiation() {
+    ref.read(negotiationStatusProvider.notifier).state =
+        NegotiationStatus.none;
+    ref.read(negotiationRequestProvider.notifier).state = null;
+  }
+}
