@@ -77,6 +77,7 @@ class MockTenantHistoryRepository implements TenantHistoryRepository {
         ),
       ],
       // NEW UPDATE (Requested Lease Panel)
+      // UPDATED SECTION (Mini Phase 2.1 - Advance Move-In & Counter-Offer Demo Data)
       requestedLeases: const [
         RequestedLeaseItem(
           id: 'req-demo-1',
@@ -87,8 +88,9 @@ class MockTenantHistoryRepository implements TenantHistoryRepository {
           landlordName: 'Farhana Chowdhury',
           monthlyRent: 62000,
           requestedAtLabel: '02 Dec 2026',
-          note: 'Requested move-in from 1st January',
+          note: 'Requested move-in after current 2-month vacate cycle',
           status: LeaseRequestStatus.pending,
+          requestedMoveInMonth: 'May 2027',
         ),
         RequestedLeaseItem(
           id: 'req-demo-2',
@@ -100,7 +102,10 @@ class MockTenantHistoryRepository implements TenantHistoryRepository {
           monthlyRent: 85000,
           requestedAtLabel: '03 Dec 2026',
           note: 'Proposed ৳ 80,000/mo via Request Negotiation',
-          status: LeaseRequestStatus.negotiating,
+          status: LeaseRequestStatus.counterOffer,
+          requestedMoveInMonth: 'May 2027',
+          counterOfferRent: 82000,
+          counterOfferNote: 'Owner counter-offer: ৳ 82,000/mo for 12 months',
         ),
       ],
     );

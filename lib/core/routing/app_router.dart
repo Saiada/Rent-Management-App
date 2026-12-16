@@ -9,7 +9,17 @@ import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
 import '../../features/auth/presentation/welcome_screen.dart';
 import '../../features/auth/providers/auth_providers.dart';
-import '../../features/owner/presentation/owner_placeholder_screens.dart';
+import '../../features/lease_link/presentation/lease_link_screen.dart';
+import '../../features/notifications/presentation/notifications_screen.dart';
+import '../../features/owner/dashboard/presentation/owner_dashboard_screen.dart';
+import '../../features/owner/dashboard/presentation/pending_actions_screen.dart';
+import '../../features/owner/leases/presentation/owner_leases_screen.dart';
+import '../../features/owner/payments/presentation/owner_payments_screen.dart';
+import '../../features/owner/profile/presentation/owner_profile_screen.dart';
+import '../../features/owner/properties/presentation/add_property_screen.dart';
+import '../../features/owner/properties/presentation/owner_properties_screen.dart';
+import '../../features/owner/reminders/presentation/owner_reminders_screen.dart';
+import '../../features/owner/tenant_search/presentation/tenant_nid_search_screen.dart';
 import '../../features/owner/widgets/owner_shell.dart';
 import '../../features/tenant/browse_properties/presentation/browse_properties_screen.dart';
 import '../../features/tenant/history/presentation/tenant_history_screen.dart';
@@ -54,6 +64,7 @@ class AppRoutes {
   static const ownerAccountProfile = '/owner/profile';
   static const ownerTenantSearch = '/owner/tenant-search';
   static const ownerReminders = '/owner/reminders';
+  static const ownerPendingActions = '/owner/pending-actions';
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -132,11 +143,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.notifications,
-        builder: (context, state) => const NotificationsPlaceholderScreen(),
+        builder: (context, state) => const NotificationsScreen(),
       ),
       GoRoute(
         path: AppRoutes.leaseLinkPath,
-        builder: (context, state) => LeaseLinkResolverPlaceholderScreen(
+        builder: (context, state) => LeaseLinkResolverScreen(
           token: state.pathParameters['token'] ?? '',
         ),
       ),
@@ -203,48 +214,52 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.ownerDashboard,
         builder: (context, state) => const OwnerShell(
           currentIndex: 0,
-          child: OwnerDashboardPlaceholderScreen(),
+          child: OwnerDashboardScreen(),
         ),
       ),
       GoRoute(
         path: AppRoutes.ownerProperties,
         builder: (context, state) => const OwnerShell(
           currentIndex: 1,
-          child: OwnerPropertiesPlaceholderScreen(),
+          child: OwnerPropertiesScreen(),
         ),
       ),
       GoRoute(
         path: AppRoutes.ownerLeases,
         builder: (context, state) => const OwnerShell(
           currentIndex: 2,
-          child: OwnerLeasesPlaceholderScreen(),
+          child: OwnerLeasesScreen(),
         ),
       ),
       GoRoute(
         path: AppRoutes.ownerPayments,
         builder: (context, state) => const OwnerShell(
           currentIndex: 3,
-          child: OwnerPaymentsPlaceholderScreen(),
+          child: OwnerPaymentsScreen(),
         ),
       ),
       GoRoute(
         path: AppRoutes.ownerAccountProfile,
         builder: (context, state) => const OwnerShell(
           currentIndex: 4,
-          child: OwnerProfilePlaceholderScreen(),
+          child: OwnerAccountProfileScreen(),
         ),
       ),
       GoRoute(
         path: AppRoutes.ownerAddProperty,
-        builder: (context, state) => const OwnerAddPropertyPlaceholderScreen(),
+        builder: (context, state) => const AddPropertyScreen(),
       ),
       GoRoute(
         path: AppRoutes.ownerTenantSearch,
-        builder: (context, state) => const TenantNidSearchPlaceholderScreen(),
+        builder: (context, state) => const TenantNidSearchScreen(),
       ),
       GoRoute(
         path: AppRoutes.ownerReminders,
-        builder: (context, state) => const OwnerRemindersPlaceholderScreen(),
+        builder: (context, state) => const OwnerRemindersScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.ownerPendingActions,
+        builder: (context, state) => const PendingActionsScreen(),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(

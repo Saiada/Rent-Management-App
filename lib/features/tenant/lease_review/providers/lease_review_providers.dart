@@ -14,11 +14,17 @@ final leaseReviewRepositoryProvider = Provider<LeaseReviewRepository>((ref) {
 enum NegotiationStatus { none, requested, counterOffer, rejected }
 
 // NEW UPDATE (Request Negotiation State)
+// UPDATED SECTION (Mini Phase 2.1 - Requested Move-In Month support)
 class NegotiationRequest {
   final String message;
   final int? proposedRent;
+  final String requestedMoveInMonth;
 
-  const NegotiationRequest({required this.message, this.proposedRent});
+  const NegotiationRequest({
+    required this.message,
+    this.proposedRent,
+    this.requestedMoveInMonth = 'Immediate',
+  });
 }
 
 final negotiationStatusProvider =
@@ -60,10 +66,12 @@ class LeaseReviewNotifier extends AsyncNotifier<LeaseReviewData> {
   }
 
   // UPDATED SECTION (Request Negotiation Input Support)
-  /// Tenant asks to negotiate with an explicit message and optional proposed rent.
+  // UPDATED SECTION (Mini Phase 2.1 - Requested Move-In Month)
+  /// Tenant asks to negotiate with an explicit message, optional proposed rent, and requested move-in month.
   Future<void> requestNegotiation({
     required String message,
     int? proposedRent,
+    String requestedMoveInMonth = 'Immediate',
   }) async {
     await AsyncValue.guard(() {
       return ref.read(leaseReviewRepositoryProvider).requestNegotiation();
@@ -71,6 +79,7 @@ class LeaseReviewNotifier extends AsyncNotifier<LeaseReviewData> {
     ref.read(negotiationRequestProvider.notifier).state = NegotiationRequest(
       message: message,
       proposedRent: proposedRent,
+      requestedMoveInMonth: requestedMoveInMonth,
     );
     ref.read(negotiationStatusProvider.notifier).state =
         NegotiationStatus.requested;

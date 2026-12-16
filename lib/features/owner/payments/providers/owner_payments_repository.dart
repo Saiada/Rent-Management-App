@@ -1,159 +1,76 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import '../../../../core/models/notification_model.dart';
-import '../../../../core/models/payment_model.dart';
+import '../../../../core/constants/demo_account.dart';
+import '../../../../core/models/owner_workspace_models.dart';
 
 abstract class OwnerPaymentsRepository {
-  Stream<List<PaymentModel>> watchOwnerPayments(String ownerId);
-  Future<void> approvePayment({
-    required String paymentId,
-    required String ownerId,
-  });
-  Future<void> rejectPayment({
-    required String paymentId,
-    required String ownerId,
-    required String reason,
-  });
+  Future<List<OwnerPaymentItem>> getPayments(String ownerEmail);
 }
 
-class FirebaseOwnerPaymentsRepository implements OwnerPaymentsRepository {
-  final FirebaseFirestore _firestore;
-
-  FirebaseOwnerPaymentsRepository({FirebaseFirestore? firestore})
-      : _firestore = firestore ?? FirebaseFirestore.instance;
-
+// TODO(Phase 3 - Member 3): Swap MockOwnerPaymentsRepository for FirebaseOwnerPaymentsRepository
+class MockOwnerPaymentsRepository implements OwnerPaymentsRepository {
   @override
-  Stream<List<PaymentModel>> watchOwnerPayments(String ownerId) {
-    return _firestore
-        .collection('payments')
-        .where('ownerId', isEqualTo: ownerId)
-        .orderBy('submittedAtMillis', descending: true)
-        .snapshots()
-        .map(
-          (snap) => snap.docs
-              .map((d) => PaymentModel.fromMap(d.data(), id: d.id))
-              .toList(),
-        );
-  }
-
-  @override
-  Future<void> approvePayment({
-    required String paymentId,
-    required String ownerId,
-  }) async {
-    await _firestore.runTransaction((tx) async {
-      final payRef = _firestore.collection('payments').doc(paymentId);
-      final paySnap = await tx.get(payRef);
-      if (!paySnap.exists || paySnap.data() == null) {
-        throw Exception('Payment record not found.');
-      }
-      final payment = PaymentModel.fromMap(paySnap.data()!, id: paySnap.id);
-
-      if (payment.ownerId != ownerId) {
-        throw Exception('Only the property owner can confirm this payment.');
-      }
-      if (payment.status != PaymentStatus.pending) {
-        throw Exception('Payment has already been reviewed.');
-      }
-
-      // Lock document prevents confirming two payments for the same billing month.
-      final lockId = '${payment.agreementId}_${payment.billingMonth}';
-      final lockRef = _firestore.collection('agreement_month_locks').doc(lockId);
-      final lockSnap = await tx.get(lockRef);
-      if (lockSnap.exists) {
-        throw Exception(
-          'A confirmed payment already exists for ${payment.billingMonth}.',
-        );
-      }
-
-      final now = DateTime.now();
-      tx.set(lockRef, {
-        'agreementId': payment.agreementId,
-        'billingMonth': payment.billingMonth,
-        'paymentId': payment.id,
-        'ownerId': ownerId,
-        'tenantId': payment.tenantId,
-        'confirmedAtMillis': now.millisecondsSinceEpoch,
-      });
-
-      tx.update(payRef, {
-        'status': PaymentStatus.confirmed.name,
-        'reviewedAtMillis': now.millisecondsSinceEpoch,
-        'reviewedBy': ownerId,
-      });
-
-      final notifRef = _firestore.collection('notifications').doc();
-      tx.set(
-        notifRef,
-        AppNotificationModel(
-          id: notifRef.id,
-          recipientUid: payment.tenantId,
-          type: NotificationType.payment,
-          title: 'Rent Payment Confirmed',
-          body:
-              'Your ${payment.billingMonth} payment for ${payment.propertyTitle} was confirmed.',
-          targetRoute: '/tenant/history',
-          entityId: payment.id,
-          createdAt: now,
-        ).toMap(),
-      );
-    });
-  }
-
-  @override
-  Future<void> rejectPayment({
-    required String paymentId,
-    required String ownerId,
-    required String reason,
-  }) async {
-    if (reason.trim().isEmpty) {
-      throw Exception('Please provide a rejection reason.');
+  Future<List<OwnerPaymentItem>> getPayments(String ownerEmail) async {
+    await Future.delayed(const Duration(milliseconds: 350));
+    if (!isDemoAccount(ownerEmail)) {
+      return const [];
     }
-
-    await _firestore.runTransaction((tx) async {
-      final payRef = _firestore.collection('payments').doc(paymentId);
-      final paySnap = await tx.get(payRef);
-      if (!paySnap.exists || paySnap.data() == null) {
-        throw Exception('Payment record not found.');
-      }
-      final payment = PaymentModel.fromMap(paySnap.data()!, id: paySnap.id);
-
-      if (payment.ownerId != ownerId) {
-        throw Exception('Unauthorized.');
-      }
-      if (payment.status != PaymentStatus.pending) {
-        throw Exception('Payment has already been reviewed.');
-      }
-
-      final now = DateTime.now();
-      tx.update(payRef, {
-        'status': PaymentStatus.rejected.name,
-        'rejectionReason': reason.trim(),
-        'reviewedAtMillis': now.millisecondsSinceEpoch,
-        'reviewedBy': ownerId,
-      });
-
-      final notifRef = _firestore.collection('notifications').doc();
-      tx.set(
-        notifRef,
-        AppNotificationModel(
-          id: notifRef.id,
-          recipientUid: payment.tenantId,
-          type: NotificationType.payment,
-          title: 'Payment Proof Rejected',
-          body:
-              'Your ${payment.billingMonth} proof was rejected: ${reason.trim()}',
-          targetRoute: '/tenant/payments',
-          entityId: payment.id,
-          createdAt: now,
-        ).toMap(),
-      );
-    });
+    return const [
+      OwnerPaymentItem(
+        id: 'opay-1',
+        propertyTitle: 'Green View Residency',
+        unitLabel: 'Flat 2B',
+        tenantName: 'Samira Khan',
+        tenantId: 'tenant-samira-002',
+        amount: 38000,
+        rentMonth: 'December 2026',
+        method: 'bKash',
+        submittedAt: 'Today, 12:48 PM',
+        proofDescription: 'bKash payment screenshot',
+        reference: 'TXN8A9201',
+        status: OwnerPaymentStatus.pending,
+      ),
+      OwnerPaymentItem(
+        id: 'opay-2',
+        propertyTitle: 'Meadow Park',
+        unitLabel: 'Flat 3A',
+        tenantName: 'Rahim Hasan',
+        tenantId: 'tenant-rahim-003',
+        amount: 35000,
+        rentMonth: 'December 2026',
+        method: 'Cash',
+        submittedAt: 'Yesterday, 6:15 PM',
+        proofDescription: 'Caretaker signed cash receipt',
+        reference: 'Caretaker: Abdul',
+        status: OwnerPaymentStatus.pending,
+      ),
+      OwnerPaymentItem(
+        id: 'opay-3',
+        propertyTitle: 'Royal Orchid',
+        unitLabel: 'Flat 6B',
+        tenantName: 'Sadia Islam',
+        tenantId: 'tenant-sadia-006',
+        amount: 45000,
+        rentMonth: 'December 2026',
+        method: 'Bank Transfer',
+        submittedAt: '02 Dec 2026',
+        proofDescription: 'CityTouch bank transfer slip',
+        reference: 'BANK-8931100',
+        status: OwnerPaymentStatus.confirmed,
+      ),
+      OwnerPaymentItem(
+        id: 'opay-4',
+        propertyTitle: 'Royal Orchid',
+        unitLabel: 'Flat 6B',
+        tenantName: 'Sadia Islam',
+        tenantId: 'tenant-sadia-006',
+        amount: 45000,
+        rentMonth: 'November 2026',
+        method: 'bKash',
+        submittedAt: '01 Nov 2026',
+        proofDescription: 'bKash payment screenshot',
+        reference: 'MB782001',
+        status: OwnerPaymentStatus.rejected,
+        rejectionReason: 'The submitted screenshot was blurry. Please re-upload.',
+      ),
+    ];
   }
 }
-
-final ownerPaymentsRepositoryProvider =
-    Provider<OwnerPaymentsRepository>((ref) {
-  return FirebaseOwnerPaymentsRepository();
-});

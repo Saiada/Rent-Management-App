@@ -64,7 +64,15 @@ class PaymentHistoryItem {
 }
 
 // NEW UPDATE (Requested Lease Panel)
-enum LeaseRequestStatus { pending, negotiating, cancelled, approved, rejected }
+// UPDATED SECTION (Mini Phase 2.1 - Counter-offer, Move-In Month & Vacate Notice)
+enum LeaseRequestStatus {
+  pending,
+  negotiating,
+  counterOffer,
+  cancelled,
+  approved,
+  rejected,
+}
 
 class RequestedLeaseItem {
   final String id;
@@ -77,6 +85,10 @@ class RequestedLeaseItem {
   final String requestedAtLabel;
   final String? note;
   final LeaseRequestStatus status;
+  // NEW UPDATE (Mini Phase 2.1 - Advance Move-In & Counter-Offer)
+  final String requestedMoveInMonth;
+  final int? counterOfferRent;
+  final String? counterOfferNote;
 
   const RequestedLeaseItem({
     required this.id,
@@ -89,15 +101,23 @@ class RequestedLeaseItem {
     required this.requestedAtLabel,
     this.note,
     this.status = LeaseRequestStatus.pending,
+    this.requestedMoveInMonth = 'Immediate',
+    this.counterOfferRent,
+    this.counterOfferNote,
   });
 
+  // UPDATED SECTION (Mini Phase 2.1 - Counter-offer cancellable)
   bool get canCancel =>
       status == LeaseRequestStatus.pending ||
-      status == LeaseRequestStatus.negotiating;
+      status == LeaseRequestStatus.negotiating ||
+      status == LeaseRequestStatus.counterOffer;
 
   RequestedLeaseItem copyWith({
     LeaseRequestStatus? status,
     String? note,
+    String? requestedMoveInMonth,
+    int? counterOfferRent,
+    String? counterOfferNote,
   }) =>
       RequestedLeaseItem(
         id: id,
@@ -110,6 +130,9 @@ class RequestedLeaseItem {
         requestedAtLabel: requestedAtLabel,
         note: note ?? this.note,
         status: status ?? this.status,
+        requestedMoveInMonth: requestedMoveInMonth ?? this.requestedMoveInMonth,
+        counterOfferRent: counterOfferRent ?? this.counterOfferRent,
+        counterOfferNote: counterOfferNote ?? this.counterOfferNote,
       );
 }
 
@@ -119,12 +142,15 @@ class TenantHistoryData {
   final List<PaymentHistoryItem> payments;
   // NEW UPDATE (Requested Lease Panel)
   final List<RequestedLeaseItem> requestedLeases;
+  // NEW UPDATE (Mini Phase 2.1 - 2-Month Vacate Notice state)
+  final bool vacateNoticeSubmitted;
 
   const TenantHistoryData({
     this.activeLease,
     this.pastTenancies = const [],
     this.payments = const [],
     this.requestedLeases = const [],
+    this.vacateNoticeSubmitted = false,
   });
 
   TenantHistoryData copyWith({
@@ -132,11 +158,14 @@ class TenantHistoryData {
     List<PastTenancy>? pastTenancies,
     List<PaymentHistoryItem>? payments,
     List<RequestedLeaseItem>? requestedLeases,
+    bool? vacateNoticeSubmitted,
   }) =>
       TenantHistoryData(
         activeLease: activeLease ?? this.activeLease,
         pastTenancies: pastTenancies ?? this.pastTenancies,
         payments: payments ?? this.payments,
         requestedLeases: requestedLeases ?? this.requestedLeases,
+        vacateNoticeSubmitted:
+            vacateNoticeSubmitted ?? this.vacateNoticeSubmitted,
       );
 }

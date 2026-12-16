@@ -23,6 +23,9 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   // NEW UPDATE (Requested Lease Panel)
   final Map<String, List<RequestedLeaseItem>> _addedByTenant = {};
   final Map<String, Set<String>> _cancelledByTenant = {};
+  // NEW UPDATE (Mini Phase 2.1 - Vacate Notice & Counter-Offer acceptance)
+  final Map<String, bool> _vacateNoticeByTenant = {};
+  final Map<String, Set<String>> _acceptedCounterByTenant = {};
 
   TenantHistoryData _applySessionChanges(
     String tenantId,
@@ -31,16 +34,31 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final added = _addedByTenant[tenantId] ?? const [];
     final addedIds = added.map((e) => e.id).toSet();
     final cancelled = _cancelledByTenant[tenantId] ?? const <String>{};
+    final acceptedCounter =
+        _acceptedCounterByTenant[tenantId] ?? const <String>{};
+    final vacateSubmitted =
+        _vacateNoticeByTenant[tenantId] ?? base.vacateNoticeSubmitted;
     final combined = [
       ...added,
       ...base.requestedLeases.where((e) => !addedIds.contains(e.id)),
     ];
-    final updated = combined
-        .map((item) => cancelled.contains(item.id)
-            ? item.copyWith(status: LeaseRequestStatus.cancelled)
-            : item)
-        .toList();
-    return base.copyWith(requestedLeases: updated);
+    final updated = combined.map((item) {
+      if (cancelled.contains(item.id)) {
+        return item.copyWith(status: LeaseRequestStatus.cancelled);
+      }
+      if (acceptedCounter.contains(item.id)) {
+        return item.copyWith(
+          status: LeaseRequestStatus.approved,
+          note:
+              'Counter-offer accepted (${item.counterOfferNote ?? 'Updated terms'}) • Move-in: ${item.requestedMoveInMonth}',
+        );
+      }
+      return item;
+    }).toList();
+    return base.copyWith(
+      requestedLeases: updated,
+      vacateNoticeSubmitted: vacateSubmitted,
+    );
   }
 
   @override
@@ -77,5 +95,29 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final current = state.valueOrNull ?? await future;
     _cancelledByTenant.putIfAbsent(tenantId, () => <String>{}).add(requestId);
     state = AsyncData(_applySessionChanges(tenantId, current));
+  }
+
+  // NEW UPDATE (Mini Phase 2.1 — Submit 2-Month Vacate Notice)
+  Future<void> submitVacateNotice() async {
+    final tenantId = ref.read(historyTenantIdProvider);
+    final current = state.valueOrNull ?? await future;
+    _vacateNoticeByTenant[tenantId] = true;
+    state = AsyncData(_applySessionChanges(tenantId, current));
+  }
+
+  // NEW UPDATE (Mini Phase 2.1 — Accept Owner Counter-Offer with One Active Lease Gate)
+  /// Returns null if accepted, or a human-readable block reason when the
+  /// One Active Lease Rule prevents accepting without a vacate notice.
+  Future<String?> acceptCounterOffer(String requestId) async {
+    final tenantId = ref.read(historyTenantIdProvider);
+    final current = state.valueOrNull ?? await future;
+    if (current.activeLease != null && !current.vacateNoticeSubmitted) {
+      return 'One Active Lease Rule: Please submit your 2-month Notice to Vacate on your current active lease (${current.activeLease!.title}) before accepting a new lease counter-offer.';
+    }
+    _acceptedCounterByTenant
+        .putIfAbsent(tenantId, () => <String>{})
+        .add(requestId);
+    state = AsyncData(_applySessionChanges(tenantId, current));
+    return null;
   }
 }

@@ -82,8 +82,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Green View Residency Flat 2B'), findsOneWidget);
     expect(find.textContaining('Samira Khan'), findsOneWidget);
-    expect(find.text('Rate Tenant'), findsOneWidget);
-    await tapButton(tester, find.text('Rate Tenant'));
+    expect(find.text('Rate Tenant'), findsAtLeastNWidgets(1));
+    await tapButton(tester, find.text('Rate Tenant').first);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Your Review'),
@@ -102,6 +102,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Dark Mode'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tapButton(tester, find.text('Dark Mode'));
     await tester.pumpAndSettle();
     expect(
@@ -366,9 +371,69 @@ void main() {
     expect(find.text('Lakeview Heights • Apt 4A'), findsOneWidget);
     expect(find.text('Gulshan Residence • Flat 3B'), findsOneWidget);
     expect(find.text('Pending'), findsOneWidget);
-    expect(find.text('Negotiating'), findsOneWidget);
+    expect(find.text('Counter-Offer'), findsOneWidget);
+    expect(find.textContaining('Move-in: May 2027'), findsAtLeastNWidgets(1));
+
+    // One Active Lease Rule gate: accepting counter-offer without vacate notice is blocked
+    await tester.scrollUntilVisible(
+      find.text('Accept Counter-Offer'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Accept Counter-Offer'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('One Active Lease Rule'),
+      ),
+      findsOneWidget,
+    );
+    await tapButton(tester, find.text('OK'));
+    await tester.pumpAndSettle();
+
+    // Submit 2-month Notice to Vacate on Agreements tab
+    await tester.scrollUntilVisible(
+      find.text('Agreements'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Agreements'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Submit Notice to Vacate'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Submit Notice to Vacate'));
+    await tester.pumpAndSettle();
+    await tapButton(tester, find.text('Submit Notice'));
+    await tester.pumpAndSettle();
+    expect(find.text('2-Month Vacate Notice Submitted ✓'), findsOneWidget);
+
+    // Return to Requested Lease -> Accept Counter-Offer now succeeds
+    await tester.scrollUntilVisible(
+      find.text('Requested Lease'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Requested Lease'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Accept Counter-Offer'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Accept Counter-Offer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Approved'), findsOneWidget);
 
     // Cancel first request
+    await tester.scrollUntilVisible(
+      find.text('Cancel Request'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tapButton(tester, find.text('Cancel Request').first);
     await tester.pumpAndSettle();
     expect(find.text('Cancel Lease Request?'), findsOneWidget);

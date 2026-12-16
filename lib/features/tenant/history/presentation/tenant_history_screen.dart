@@ -163,7 +163,12 @@ class _AgreementsTab extends StatelessWidget {
         _protectionBanner(context),
         const SizedBox(height: 16),
         if (lease != null) ...[
-          _ActiveLeaseCard(lease: lease, taka: taka),
+          // UPDATED SECTION (Mini Phase 2.1 - Vacate Notice status)
+          _ActiveLeaseCard(
+            lease: lease,
+            taka: taka,
+            vacateNoticeSubmitted: data.vacateNoticeSubmitted,
+          ),
           const SizedBox(height: 20),
         ],
         Text(
@@ -233,7 +238,13 @@ class _AgreementsTab extends StatelessWidget {
 class _ActiveLeaseCard extends ConsumerWidget {
   final ActiveLeaseInfo lease;
   final String Function(num) taka;
-  const _ActiveLeaseCard({required this.lease, required this.taka});
+  // NEW UPDATE (Mini Phase 2.1 - 2-Month Vacate Notice flag)
+  final bool vacateNoticeSubmitted;
+  const _ActiveLeaseCard({
+    required this.lease,
+    required this.taka,
+    this.vacateNoticeSubmitted = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -545,28 +556,54 @@ class _ActiveLeaseCard extends ConsumerWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: InkWell(
-                        onTap: () => _confirmVacate(context),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 10),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.logout, color: Colors.red, size: 18),
-                              SizedBox(width: 6),
-                              Flexible(
-                                child: Text('Submit Notice to Vacate',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                        color: Colors.red,
-                                        fontWeight: FontWeight.w600)),
+                      // UPDATED SECTION (Mini Phase 2.1 - Show Vacate Notice Submitted state)
+                      child: vacateNoticeSubmitted
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.check_circle_outline,
+                                      color: AppColors.greenAccent, size: 18),
+                                  SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      '2-Month Vacate Notice Submitted ✓',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: AppColors.greenAccent,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                        ),
-                      ),
+                            )
+                          : InkWell(
+                              onTap: () => _confirmVacate(context, ref),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 10),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.logout,
+                                        color: Colors.red, size: 18),
+                                    SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text('Submit Notice to Vacate',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              color: Colors.red,
+                                              fontWeight: FontWeight.w600)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                     ),
                     Expanded(
                       child: InkWell(
@@ -637,26 +674,31 @@ class _ActiveLeaseCard extends ConsumerWidget {
     );
   }
 
-  void _confirmVacate(BuildContext context) {
+  // UPDATED SECTION (Mini Phase 2.1 - Wire 2-Month Vacate Notice provider)
+  void _confirmVacate(BuildContext context, WidgetRef ref) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Submit Notice to Vacate?'),
         content: const Text(
-            'This sends a 2-month notice to your landlord through Rentley.'),
+            'This sends a 2-month notice to your landlord through Rentley and unlocks accepting advance leases once approved.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content:
-                        Text('Notice to vacate sent to your landlord.')),
-              );
+              await ref.read(tenantHistoryProvider.notifier).submitVacateNotice();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context)
+                ..clearSnackBars()
+                ..showSnackBar(
+                  const SnackBar(
+                      content:
+                          Text('2-month notice to vacate sent to your landlord.')),
+                );
             },
             child: const Text('Submit Notice'),
           ),
@@ -858,9 +900,11 @@ class _RequestedLeasesTab extends ConsumerWidget {
         .read(tenantHistoryProvider.notifier)
         .cancelRequestedLease(item.id);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Lease request cancelled.')),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        const SnackBar(content: Text('Lease request cancelled.')),
+      );
   }
 
   @override
@@ -1004,7 +1048,7 @@ class _RequestedLeasesTab extends ConsumerWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Requested on ${item.requestedAtLabel}',
+                      'Requested on ${item.requestedAtLabel} • Move-in: ${item.requestedMoveInMonth}',
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 12,
@@ -1025,6 +1069,81 @@ class _RequestedLeasesTab extends ConsumerWidget {
                             color: scheme.onSurface,
                             fontSize: 12.5,
                           ),
+                        ),
+                      ),
+                    ],
+                    // NEW UPDATE (Mini Phase 2.1 - Owner Counter-Offer & Accept Action)
+                    if (item.status == LeaseRequestStatus.counterOffer &&
+                        item.counterOfferNote != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.amberAccent.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppColors.amberAccent.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.counterOfferNote!,
+                              style: TextStyle(
+                                color: scheme.onSurface,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: AppColors.navy,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: () async {
+                                  final blockReason = await ref
+                                      .read(tenantHistoryProvider.notifier)
+                                      .acceptCounterOffer(item.id);
+                                  if (!context.mounted) return;
+                                  if (blockReason != null) {
+                                    showDialog<void>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text(
+                                            'One Active Lease Rule'),
+                                        content: Text(blockReason),
+                                        actions: [
+                                          FilledButton(
+                                            onPressed: () => Navigator.pop(ctx),
+                                            child: const Text('OK'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  ScaffoldMessenger.of(context)
+                                    ..clearSnackBars()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Counter-offer accepted for ${item.propertyTitle} (${item.requestedMoveInMonth}).',
+                                        ),
+                                      ),
+                                    );
+                                },
+                                icon: const Icon(
+                                    Icons.check_circle_outline,
+                                    size: 18),
+                                label: const Text('Accept Counter-Offer'),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -1056,6 +1175,8 @@ class _RequestedLeasesTab extends ConsumerWidget {
     final (label, color) = switch (status) {
       LeaseRequestStatus.pending => ('Pending', Colors.orange),
       LeaseRequestStatus.negotiating => ('Negotiating', AppColors.lightBlue),
+      // NEW UPDATE (Mini Phase 2.1 - Counter-Offer badge)
+      LeaseRequestStatus.counterOffer => ('Counter-Offer', AppColors.amberAccent),
       LeaseRequestStatus.cancelled => ('Cancelled', Colors.grey),
       LeaseRequestStatus.approved => ('Approved', AppColors.greenAccent),
       LeaseRequestStatus.rejected => ('Rejected', Colors.red),

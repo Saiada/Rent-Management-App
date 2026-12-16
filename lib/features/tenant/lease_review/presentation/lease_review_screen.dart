@@ -70,6 +70,7 @@ class LeaseReviewScreen extends ConsumerWidget {
   }
 
   // UPDATED SECTION (Request Negotiation Input Support)
+  // UPDATED SECTION (Mini Phase 2.1 - Requested Move-In Month)
   Future<void> _requestNegotiation(
       BuildContext context, WidgetRef ref, LeaseReviewData lease) async {
     final result = await showDialog<NegotiationRequest>(
@@ -81,6 +82,7 @@ class LeaseReviewScreen extends ConsumerWidget {
     await ref.read(leaseReviewProvider.notifier).requestNegotiation(
           message: result.message,
           proposedRent: result.proposedRent,
+          requestedMoveInMonth: result.requestedMoveInMonth,
         );
     // NEW UPDATE (Requested Lease Panel)
     final proposedLabel = result.proposedRent != null
@@ -98,6 +100,7 @@ class LeaseReviewScreen extends ConsumerWidget {
             requestedAtLabel: 'Just now',
             note: '${result.message}$proposedLabel',
             status: LeaseRequestStatus.negotiating,
+            requestedMoveInMonth: result.requestedMoveInMonth,
           ),
         );
     if (!context.mounted) return;
@@ -204,6 +207,39 @@ class LeaseReviewScreen extends ConsumerWidget {
                           _requestNegotiation(context, ref, lease),
                       icon: const Icon(Icons.handshake_outlined),
                       label: const Text('Request Negotiation'),
+                    ),
+                  ),
+                  // NEW UPDATE (Mini Phase 2.1 - Biometric & NID Privacy Note)
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.lightBlue.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.lightBlue.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.verified_user_outlined,
+                          size: 16,
+                          color: AppColors.lightBlue,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Biometric fingerprint is required only when finally accepting/signing the lease. Applying or negotiating shares your verified badge, masked NID, and Trust Score only — NID photos stay private until an active lease begins.',
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      height: 1.35,
+                                    ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   if (negotiation == NegotiationStatus.counterOffer) ...[
@@ -361,6 +397,16 @@ class _NegotiationDialog extends StatefulWidget {
 class _NegotiationDialogState extends State<_NegotiationDialog> {
   final _rentCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
+  // NEW UPDATE (Mini Phase 2.1 - Requested Move-In Month selector)
+  static const List<String> _moveInOptions = [
+    'Immediate',
+    'January 2027',
+    'February 2027',
+    'March 2027',
+    'April 2027',
+    'May 2027',
+  ];
+  String _selectedMoveIn = 'Immediate';
   String? _errorText;
 
   @override
@@ -380,8 +426,27 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Describe the changes you would like ${widget.landlordName} to review (your profile & NID reference are attached).',
+              'Describe the changes you would like ${widget.landlordName} to review (only your verified badge, masked NID, and Trust Score are shared).',
               style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _selectedMoveIn,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Requested Move-In Month',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              items: _moveInOptions
+                  .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                  .toList(),
+              onChanged: (val) {
+                if (val != null) {
+                  setState(() => _selectedMoveIn = val);
+                }
+              },
             ),
             const SizedBox(height: 12),
             TextField(
@@ -430,7 +495,11 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
             final parsedRent = int.tryParse(_rentCtrl.text.trim());
             Navigator.pop(
               context,
-              NegotiationRequest(message: msg, proposedRent: parsedRent),
+              NegotiationRequest(
+                message: msg,
+                proposedRent: parsedRent,
+                requestedMoveInMonth: _selectedMoveIn,
+              ),
             );
           },
           child: const Text('Send Request'),
