@@ -18,7 +18,7 @@ void main() {
 
   Future<void> tapButton(WidgetTester tester, Finder finder) async {
     await tester.ensureVisible(finder);
-    await tester.pump();
+    await tester.pumpAndSettle();
     await tester.tap(finder);
   }
 
@@ -56,8 +56,8 @@ void main() {
     expect(find.text('Owner Dashboard'), findsOneWidget);
     expect(find.textContaining('Welcome,'), findsOneWidget);
     expect(find.text('৳ 45,000'), findsOneWidget);
-    expect(find.textContaining('৳ 1,18,000'), findsOneWidget);
-    expect(find.text('38% collected'), findsOneWidget);
+    expect(find.textContaining('৳ 1,25,500'), findsOneWidget);
+    expect(find.text('36% collected'), findsOneWidget);
 
     // Quick Action -> Tenant NID Search
     await tapButton(tester, find.text('Tenant NID'));
@@ -203,6 +203,7 @@ void main() {
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
     await tapButton(tester, find.text('Save Property & Generate Lease Link'));
     await tester.pumpAndSettle();
 
@@ -483,5 +484,84 @@ void main() {
     await tapButton(tester, find.text('See All'));
     await tester.pumpAndSettle();
     expect(find.text('All Tenant Endorsements (2)'), findsOneWidget);
+  });
+
+  testWidgets(
+      '6. Owner Account Profile supports Show/Hide own NID toggle and reveals full NID',
+      (WidgetTester tester) async {
+    usePhoneViewport(tester);
+    await tester.pumpWidget(const ProviderScope(child: RentleyApp()));
+    await tester.pumpAndSettle();
+
+    await tapButton(tester, find.text('Get started'));
+    await tester.pumpAndSettle();
+
+    await tapButton(tester, find.text('Property owner'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'e.g. Aladin Hossain'),
+      'Tariq Owner',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'name@example.com'),
+      'tariq.owner.nid@rentley.app',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'At least 8 characters'),
+      'Pass1234',
+    );
+    await tapButton(
+      tester,
+      find.widgetWithText(FilledButton, 'Create account'),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    expect(find.text('Upload Nid'), findsOneWidget);
+    await tapButton(tester, find.text('Upload from Gallery'));
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Scan Back Side'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Scan Back Side'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Save & Link to Owner Profile'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Save & Link to Owner Profile'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    await tapButton(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Profile'),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+
+    expect(find.text('NID Verified ✓ • 1992•••••••0182'), findsOneWidget);
+    expect(find.text('Show'), findsOneWidget);
+    expect(find.textContaining('19922695847000182'), findsNothing);
+
+    await tapButton(tester, find.text('Show'));
+    await tester.pumpAndSettle();
+    expect(find.text('NID Verified ✓ • 19922695847000182'), findsOneWidget);
+    expect(find.text('Hide'), findsOneWidget);
+
+    await tapButton(tester, find.text('Hide'));
+    await tester.pumpAndSettle();
+    expect(find.text('NID Verified ✓ • 1992•••••••0182'), findsOneWidget);
+    expect(find.textContaining('19922695847000182'), findsNothing);
   });
 }

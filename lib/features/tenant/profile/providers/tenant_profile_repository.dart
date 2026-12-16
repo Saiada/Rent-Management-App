@@ -1,19 +1,23 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/tenant_profile_models.dart';
+import '../../../../core/services/profile_firestore_mapper.dart';
 
 abstract class TenantProfileRepository {
-  Future<TenantProfileData> getProfile(String tenantId);
+  Future<TenantProfileData> getProfile(String tenantId, {String? email});
 }
 
-// TEMPORARY — swap for FirebaseTenantProfileRepository later;
-// change ONE line in tenant_profile_providers.dart.
 class MockTenantProfileRepository implements TenantProfileRepository {
   @override
-  Future<TenantProfileData> getProfile(String tenantId) async {
+  Future<TenantProfileData> getProfile(
+    String tenantId, {
+    String? email,
+  }) async {
     await Future.delayed(const Duration(milliseconds: 500));
 
     // NEW UPDATE (Single Demo Account vs Clean User State)
-    if (!isDemoAccount(tenantId)) {
+    if (!isDemoAccount(email ?? tenantId)) {
       return const TenantProfileData(
         occupation: 'Rentley Tenant',
         location: 'Bangladesh',
@@ -74,6 +78,69 @@ class MockTenantProfileRepository implements TenantProfileRepository {
           verifiedLabel: 'Verified tenancy record',
         ),
       ],
+    );
+  }
+}
+
+// NEW UPDATE (Mini Phase 4.2 - Live Firestore Tenant Profile & Metrics)
+class FirebaseTenantProfileRepository implements TenantProfileRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockTenantProfileRepository _demoFallback;
+
+  FirebaseTenantProfileRepository({
+    FirebaseFirestore? firestore,
+    MockTenantProfileRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockTenantProfileRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  @override
+  Future<TenantProfileData> getProfile(
+    String tenantId, {
+    String? email,
+  }) async {
+    if (isDemoAccount(email ?? tenantId)) {
+      return _demoFallback.getProfile(tenantId, email: email);
+    }
+    if (tenantId.trim().isEmpty) {
+      return _demoFallback.getProfile('', email: '');
+    }
+
+    final userSnap = await _firestore.collection('users').doc(tenantId).get();
+    final userData = userSnap.data() ?? const <String, dynamic>{};
+
+    final agreementsSnap = await _firestore
+        .collection('agreements')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    Map<String, dynamic>? activeAgreement;
+    for (final doc in agreementsSnap.docs) {
+      if ((doc.data()['status'] as String? ?? 'active') == 'active') {
+        activeAgreement = doc.data();
+        break;
+      }
+    }
+
+    final paymentsSnap = await _firestore
+        .collection('payments')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    final ratingsSnap = await _firestore
+        .collection('ratings')
+        .where('toUid', isEqualTo: tenantId)
+        .get();
+    final ownerRatings = ratingsSnap.docs
+        .map((d) => d.data())
+        .where((r) => r['fromRole'] == 'propertyOwner')
+        .toList();
+
+    return tenantProfileFromFirestore(
+      userData: userData,
+      activeAgreement: activeAgreement,
+      paymentDocs: paymentsSnap.docs.map((d) => d.data()).toList(),
+      ownerRatings: ownerRatings,
     );
   }
 }

@@ -2,10 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../../../../core/constants/demo_account.dart';
 import '../../../../core/constants/validators.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
+import '../../../../core/services/storage_service.dart';
 import '../../../../core/theme/colors.dart';
+import '../../../../core/widgets/local_image_preview.dart';
+import '../../../auth/providers/auth_providers.dart';
 import '../../leases/providers/owner_leases_providers.dart';
 import '../providers/owner_properties_providers.dart';
 
@@ -35,6 +42,9 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
   String _noticePeriod = '2 months';
   String _tenantPref = 'Any';
   bool _saving = false;
+  // NEW UPDATE (Feedback #6 - Optional Property Photo Upload)
+  XFile? _pickedPhoto;
+  Uint8List? _pickedBytes;
 
   final Map<String, bool> _amenities = {
     'Generator Backup': true,
@@ -43,6 +53,36 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
     'CCTV Coverage': true,
     'Car Parking': false,
   };
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final file = await picker.pickImage(
+        source: source,
+        imageQuality: 65,
+        maxWidth: 1024,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final err = FirestoreBlobStorageService.validateBytes(bytes);
+      if (err != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err)),
+        );
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _pickedPhoto = file;
+        _pickedBytes = bytes;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not pick photo: $e')),
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -62,101 +102,143 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _saving = true);
 
-    final idSuffix = DateTime.now().millisecondsSinceEpoch % 100000;
-    final cleanSlug = _titleCtrl.text
-        .trim()
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-    final token = '$cleanSlug-$idSuffix';
+    try {
+      final idSuffix = DateTime.now().millisecondsSinceEpoch;
+      final cleanSlug = _titleCtrl.text
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+      final shortToken = idSuffix % 100000;
+      final token = '$cleanSlug-$shortToken';
 
-    final newProperty = OwnerPropertyItem(
-      id: 'prop-$idSuffix',
-      title: _titleCtrl.text.trim(),
-      unitLabel: _unitCtrl.text.trim(),
-      address: _addressCtrl.text.trim(),
-      area: _areaCtrl.text.trim(),
-      bedrooms: _bedrooms,
-      bathrooms: _bathrooms,
-      balconies: _balconies,
-      sqft: int.tryParse(_sqftCtrl.text.trim()) ?? 1400,
-      monthlyRent: int.parse(_rentCtrl.text.trim()),
-      securityDeposit: int.parse(_depositCtrl.text.trim()),
-      serviceCharge: int.tryParse(_serviceCtrl.text.trim()) ?? 0,
-      amenities: _amenities.entries
-          .where((e) => e.value)
-          .map((e) => e.key)
-          .toList(),
-      minLeaseDuration: _minLease,
-      noticePeriod: _noticePeriod,
-      tenantPreference: _tenantPref,
-      houseRules: _rulesCtrl.text.trim(),
-      occupied: false,
-      statusNote: 'Ready to Share',
-      leaseLinkToken: token,
-    );
+      final newProperty = OwnerPropertyItem(
+        id: 'prop-$idSuffix',
+        title: _titleCtrl.text.trim(),
+        unitLabel: _unitCtrl.text.trim(),
+        address: _addressCtrl.text.trim(),
+        area: _areaCtrl.text.trim(),
+        bedrooms: _bedrooms,
+        bathrooms: _bathrooms,
+        balconies: _balconies,
+        sqft: int.tryParse(_sqftCtrl.text.trim()) ?? 1400,
+        monthlyRent: int.parse(_rentCtrl.text.trim()),
+        securityDeposit: int.parse(_depositCtrl.text.trim()),
+        serviceCharge: int.tryParse(_serviceCtrl.text.trim()) ?? 0,
+        amenities: _amenities.entries
+            .where((e) => e.value)
+            .map((e) => e.key)
+            .toList(),
+        minLeaseDuration: _minLease,
+        noticePeriod: _noticePeriod,
+        tenantPreference: _tenantPref,
+        houseRules: _rulesCtrl.text.trim(),
+        occupied: false,
+        statusNote: 'Ready to Share',
+        leaseLinkToken: token,
+      );
 
-    // NEW UPDATE (Mini Phase 2.1 & 3.2 - Auto-Create & Sync Editable Lease Template to Firestore)
-    final leaseMonths =
-        int.tryParse(_minLease.split(' ').first) ?? 12;
-    final noticeMonths =
-        int.tryParse(_noticePeriod.split(' ').first) ?? 2;
-    final initialTemplate = OwnerLeaseTemplate(
-      id: 'tpl-${newProperty.id}',
-      propertyId: newProperty.id,
-      propertyTitle: '${newProperty.title} ${newProperty.unitLabel}',
-      propertyAddress: newProperty.address,
-      monthlyRent: newProperty.monthlyRent,
-      securityDeposit: newProperty.securityDeposit,
-      serviceCharge: newProperty.serviceCharge,
-      leaseDurationMonths: leaseMonths,
-      noticeDays: noticeMonths * 30,
-      paymentMethod: 'bKash / Bank Transfer',
-      tenantPaysUtilities: true,
-      renewalByMutualAgreement: true,
-    );
+      // NEW UPDATE (Mini Phase 2.1, 3.2 & Feedback #5/#7 - Auto-Create & Sync Editable Lease Template)
+      final leaseMonths = int.tryParse(_minLease.split(' ').first) ?? 12;
+      final noticeDays = _noticePeriod.toLowerCase().contains('day')
+          ? (int.tryParse(_noticePeriod.split(' ').first) ?? 15)
+          : ((int.tryParse(_noticePeriod.split(' ').first) ?? 2) * 30);
+      final initialTemplate = OwnerLeaseTemplate(
+        id: 'tpl-${newProperty.id}',
+        propertyId: newProperty.id,
+        propertyTitle: '${newProperty.title} ${newProperty.unitLabel}',
+        propertyAddress: newProperty.address,
+        monthlyRent: newProperty.monthlyRent,
+        securityDeposit: newProperty.securityDeposit,
+        serviceCharge: newProperty.serviceCharge,
+        leaseDurationMonths: leaseMonths,
+        noticeDays: noticeDays,
+        paymentMethod: 'bKash / Bank Transfer',
+        tenantPaysUtilities: true,
+        renewalByMutualAgreement: true,
+        paymentWindow: '1st to 5th',
+        tenantPreference: newProperty.tenantPreference,
+        houseRules: newProperty.houseRules,
+      );
 
-    await ref
-        .read(ownerPropertiesProvider.notifier)
-        .addProperty(newProperty, template: initialTemplate);
-    await ref.read(ownerLeasesProvider.notifier).addTemplate(initialTemplate);
-    if (!mounted) return;
-    setState(() => _saving = false);
+      await ref
+          .read(ownerPropertiesProvider.notifier)
+          .addProperty(newProperty, template: initialTemplate);
+      try {
+        await ref
+            .read(ownerLeasesProvider.notifier)
+            .addTemplate(initialTemplate);
+      } catch (_) {
+        // Non-fatal: template is already persisted on the property document.
+      }
 
-    Clipboard.setData(ClipboardData(text: newProperty.leaseDeepLink))
-        .catchError((_) {});
-    if (!mounted) return;
+      // Upload optional property photo to Spark-plan Firestore Blob collection cleanly.
+      final user = ref.read(authStateProvider).value?.user;
+      if (!isFlutterTest &&
+          FirebaseBootstrap.isReady &&
+          !isDemoAccount(user?.email) &&
+          _pickedBytes != null &&
+          user != null &&
+          FirestoreBlobStorageService.validateBytes(_pickedBytes!) == null) {
+        try {
+          await ref.read(firestoreBlobStorageProvider).uploadBlob(
+            collection: RentleyMediaCollection.propertyPhotos,
+            documentId: newProperty.id,
+            bytes: _pickedBytes!,
+            ownerUid: user.id,
+            metadata: {'propertyId': newProperty.id},
+          );
+        } catch (_) {
+          // Non-fatal: property is already saved cleanly.
+        }
+      }
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Property Added & Link Ready'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${newProperty.title} (${newProperty.unitLabel}) is now live.'),
-            const SizedBox(height: 10),
-            const Text('Shareable Lease Link (copied):'),
-            const SizedBox(height: 4),
-            Text(
-              newProperty.leaseDeepLink,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                color: AppColors.navy,
+      if (!mounted) return;
+      setState(() => _saving = false);
+      Clipboard.setData(ClipboardData(text: newProperty.leaseDeepLink))
+          .catchError((_) {});
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Property Added & Link Ready'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${newProperty.title} (${newProperty.unitLabel}) is now live.'),
+              const SizedBox(height: 10),
+              const Text('Shareable Lease Link (copied):'),
+              const SizedBox(height: 4),
+              Text(
+                newProperty.leaseDeepLink,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.navy,
+                ),
               ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
             ),
           ],
         ),
-        actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
-    if (mounted) context.pop();
+      );
+      if (mounted) context.pop();
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not save property: $msg')),
+        );
+    } finally {
+      if (mounted && _saving) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -326,6 +408,7 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
               ],
             ),
             const SizedBox(height: 14),
+            // UPDATED SECTION (Feedback #5 - More Minimum Lease Duration Options)
             DropdownButtonFormField<String>(
               initialValue: _minLease,
               isExpanded: true,
@@ -333,7 +416,16 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
                 labelText: 'Minimum Lease Duration',
                 border: OutlineInputBorder(),
               ),
-              items: const ['6 months', '12 months', '18 months', '24 months']
+              items: const [
+                '1 month',
+                '2 months',
+                '3 months',
+                '6 months',
+                '12 months',
+                '18 months',
+                '24 months',
+                '36 months',
+              ]
                   .map((e) => DropdownMenuItem(value: e, child: Text(e)))
                   .toList(),
               onChanged: (v) {
@@ -351,7 +443,7 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
                       labelText: 'Notice Period',
                       border: OutlineInputBorder(),
                     ),
-                    items: const ['1 month', '2 months', '3 months']
+                    items: const ['15 days', '1 month', '2 months', '3 months']
                         .map((e) => DropdownMenuItem(value: e, child: Text(e)))
                         .toList(),
                     onChanged: (v) {
@@ -368,7 +460,13 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
                       labelText: 'Tenant Preference',
                       border: OutlineInputBorder(),
                     ),
-                    items: const ['Any', 'Family', 'Bachelor']
+                    items: const [
+                      'Any',
+                      'Family',
+                      'Bachelor',
+                      'Students',
+                      'Corporate',
+                    ]
                         .map((e) => DropdownMenuItem(value: e, child: Text(e)))
                         .toList(),
                     onChanged: (v) {
@@ -387,6 +485,59 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
                 hintText: 'e.g. No subletting; maintain quiet hours after 11 PM',
                 border: OutlineInputBorder(),
               ),
+            ),
+            const SizedBox(height: 16),
+            // NEW UPDATE (Feedback #6 - Optional Property Photo Picker & Spark Blob Upload)
+            Text(
+              'Property Photo (Optional)',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: scheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Attach a cover photo (auto-compressed under 750 KB for Spark free plan).',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 8),
+            if (_pickedPhoto != null) ...[
+              LocalImagePreview(
+                path: _pickedPhoto!.path,
+                label: 'Selected Cover Photo',
+              ),
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickPhoto(ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: const Text('Gallery'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickPhoto(ImageSource.camera),
+                    icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                    label: const Text('Camera'),
+                  ),
+                ),
+                if (_pickedPhoto != null) ...[
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Remove Photo',
+                    onPressed: () => setState(() {
+                      _pickedPhoto = null;
+                      _pickedBytes = null;
+                    }),
+                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 20),
             SizedBox(

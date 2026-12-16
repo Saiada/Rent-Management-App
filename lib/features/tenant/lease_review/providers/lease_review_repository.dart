@@ -231,7 +231,30 @@ class FirebaseLeaseReviewRepository implements LeaseReviewRepository {
     final snap =
         await _firestore.collection('properties').doc(target.propertyId).get();
     if (snap.exists && snap.data() != null) {
-      final live = leaseReviewFromFirestoreMap(snap.id, snap.data()!);
+      final raw = Map<String, dynamic>.from(snap.data()!);
+      final storedOwner = (raw['ownerName'] as String? ?? '').trim();
+      final ownerId = (raw['ownerId'] as String? ?? target.ownerId).trim();
+      if ((storedOwner.isEmpty ||
+              storedOwner == 'Property Owner' ||
+              storedOwner == 'Verified Owner') &&
+          ownerId.isNotEmpty) {
+        try {
+          final ownerSnap =
+              await _firestore.collection('users').doc(ownerId).get();
+          final resolved =
+              (ownerSnap.data()?['fullName'] as String? ?? '').trim();
+          if (resolved.isNotEmpty) {
+            raw['ownerName'] = resolved;
+          } else if (target.landlordName.trim().isNotEmpty) {
+            raw['ownerName'] = target.landlordName.trim();
+          }
+        } catch (_) {
+          if (target.landlordName.trim().isNotEmpty) {
+            raw['ownerName'] = target.landlordName.trim();
+          }
+        }
+      }
+      final live = leaseReviewFromFirestoreMap(snap.id, raw);
       _liveSessionByPropertyId[target.propertyId] = live;
       return live;
     }

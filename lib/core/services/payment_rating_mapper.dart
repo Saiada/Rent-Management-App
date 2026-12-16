@@ -23,6 +23,7 @@ Map<String, dynamic> paymentToFirestoreMap({
   String proofDescription = '',
   String reference = '',
   String proofBlobId = '',
+  String direction = 'tenantToOwner',
   OwnerPaymentStatus status = OwnerPaymentStatus.pending,
   String rejectionReason = '',
 }) =>
@@ -44,6 +45,7 @@ Map<String, dynamic> paymentToFirestoreMap({
       'proofDescription': proofDescription,
       'reference': reference,
       'proofBlobId': proofBlobId,
+      'direction': direction,
       'status': status.name,
       'rejectionReason': rejectionReason,
     };
@@ -75,6 +77,8 @@ OwnerPaymentItem ownerPaymentFromFirestoreMap(
     submittedAt: data['submittedAtLabel'] as String? ?? 'Just now',
     proofDescription: data['proofDescription'] as String? ?? 'Payment proof',
     reference: data['reference'] as String? ?? '',
+    proofBlobId: data['proofBlobId'] as String? ?? '',
+    direction: data['direction'] as String? ?? 'tenantToOwner',
     status: _parseOwnerPaymentStatus(data['status'] as String?),
     rejectionReason: data['rejectionReason'] as String? ?? '',
   );
@@ -89,6 +93,9 @@ PaymentRecord tenantPaymentRecordFromFirestoreMap(
   final amount = (data['amount'] as num?)?.toInt() ?? 0;
   final submittedLabel = data['submittedAtLabel'] as String? ?? 'Just now';
   final rejectionReason = (data['rejectionReason'] as String? ?? '').trim();
+  final unit = (data['unitLabel'] as String? ?? '').trim();
+  final prop = (data['propertyTitle'] as String? ?? '').trim();
+  final propLabel = unit.isNotEmpty ? '$prop ($unit)' : prop;
 
   final recordStatus = status == OwnerPaymentStatus.confirmed
       ? (mode == SubmissionMode.cashHandover
@@ -107,6 +114,15 @@ PaymentRecord tenantPaymentRecordFromFirestoreMap(
     amountLabel: formatBdt(amount),
     submittedAtLabel: effectiveLabel,
     status: recordStatus,
+    direction: data['direction'] as String? ?? 'tenantToOwner',
+    proofBlobId: data['proofBlobId'] as String? ?? '',
+    proofDescription: data['proofDescription'] as String? ?? '',
+    reference: data['reference'] as String? ?? '',
+    rentMonth: data['rentMonth'] as String? ?? '',
+    propertyTitle: propLabel,
+    method: data['method'] as String? ?? '',
+    rejectionReason: rejectionReason,
+    isRejected: status == OwnerPaymentStatus.rejected,
   );
 }
 
@@ -129,7 +145,12 @@ PaymentHistoryItem tenantHistoryPaymentFromFirestoreMap(
     isCash: isCash,
     status: status == OwnerPaymentStatus.confirmed
         ? (isCash ? PaymentStatusKind.cashConfirmed : PaymentStatusKind.approved)
-        : PaymentStatusKind.pending,
+        : status == OwnerPaymentStatus.rejected
+            ? PaymentStatusKind.rejected
+            : PaymentStatusKind.pending,
+    rejectionReason: status == OwnerPaymentStatus.rejected
+        ? (data['rejectionReason'] as String? ?? '').trim()
+        : '',
   );
 }
 

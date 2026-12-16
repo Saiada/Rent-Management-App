@@ -1,8 +1,15 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/models/payment_submission_models.dart';
+import '../../../../core/routing/app_router.dart';
+import '../../../../core/services/cross_user_notification_service.dart';
+import '../../../../core/services/image_compressor.dart';
 import '../../../../core/services/payment_rating_mapper.dart';
+import '../../../../core/services/storage_service.dart';
 
 abstract class OwnerPaymentsRepository {
   Future<List<OwnerPaymentItem>> getPayments({
@@ -13,6 +20,18 @@ abstract class OwnerPaymentsRepository {
   Future<void> confirmPayment(String paymentId);
 
   Future<void> rejectPayment(String paymentId, String reason);
+
+  Future<OwnerPaymentItem> submitDepositReturn({
+    required OwnerActiveLease lease,
+    required String ownerId,
+    required String ownerName,
+    required int amount,
+    required String method,
+    required String paidAtLabel,
+    String? reference,
+    required String attachmentName,
+    Uint8List? attachmentBytes,
+  });
 }
 
 class MockOwnerPaymentsRepository implements OwnerPaymentsRepository {
@@ -92,6 +111,35 @@ class MockOwnerPaymentsRepository implements OwnerPaymentsRepository {
 
   @override
   Future<void> rejectPayment(String paymentId, String reason) async {}
+
+  @override
+  Future<OwnerPaymentItem> submitDepositReturn({
+    required OwnerActiveLease lease,
+    required String ownerId,
+    required String ownerName,
+    required int amount,
+    required String method,
+    required String paidAtLabel,
+    String? reference,
+    required String attachmentName,
+    Uint8List? attachmentBytes,
+  }) async {
+    return OwnerPaymentItem(
+      id: 'dep-${DateTime.now().millisecondsSinceEpoch}',
+      propertyTitle: lease.propertyTitle,
+      unitLabel: '',
+      tenantName: lease.tenantName,
+      tenantId: lease.tenantId,
+      amount: amount,
+      rentMonth: 'Security Deposit Return',
+      method: method,
+      submittedAt: paidAtLabel,
+      proofDescription: attachmentName,
+      reference: reference ?? '',
+      direction: 'ownerToTenant',
+      status: OwnerPaymentStatus.pending,
+    );
+  }
 }
 
 // NEW UPDATE (Mini Phase 3.4 - Live Firestore Owner Payment Verification)
@@ -131,21 +179,144 @@ class FirebaseOwnerPaymentsRepository implements OwnerPaymentsRepository {
 
   @override
   Future<void> confirmPayment(String paymentId) async {
-    await _firestore.collection('payments').doc(paymentId).set({
+    final docRef = _firestore.collection('payments').doc(paymentId);
+    final snap = await docRef.get();
+    await docRef.set({
       'status': OwnerPaymentStatus.confirmed.name,
       'rejectionReason': '',
       'verifiedAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+
+    final tenantId = snap.data()?['tenantId'] as String? ?? '';
+    final propTitle = snap.data()?['propertyTitle'] as String? ?? 'your lease';
+    final rentMonth = snap.data()?['rentMonth'] as String? ?? '';
+    await CrossUserNotificationService.notifyUser(
+      recipientUid: tenantId,
+      title: 'Rent Payment Confirmed',
+      body: 'Your $rentMonth payment for $propTitle has been verified by the owner.',
+      route: AppRoutes.payments,
+      firestore: _firestore,
+    );
   }
 
   @override
   Future<void> rejectPayment(String paymentId, String reason) async {
-    await _firestore.collection('payments').doc(paymentId).set({
+    final docRef = _firestore.collection('payments').doc(paymentId);
+    final snap = await docRef.get();
+    await docRef.set({
       'status': OwnerPaymentStatus.rejected.name,
       'rejectionReason': reason,
       'verifiedAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+
+    final tenantId = snap.data()?['tenantId'] as String? ?? '';
+    final propTitle = snap.data()?['propertyTitle'] as String? ?? 'your lease';
+    await CrossUserNotificationService.notifyUser(
+      recipientUid: tenantId,
+      title: 'Rent Payment Needs Attention',
+      body: 'Your payment proof for $propTitle was rejected: $reason',
+      route: AppRoutes.payments,
+      firestore: _firestore,
+    );
+  }
+
+  @override
+  Future<OwnerPaymentItem> submitDepositReturn({
+    required OwnerActiveLease lease,
+    required String ownerId,
+    required String ownerName,
+    required int amount,
+    required String method,
+    required String paidAtLabel,
+    String? reference,
+    required String attachmentName,
+    Uint8List? attachmentBytes,
+  }) async {
+    final now = DateTime.now();
+    final paymentId = 'dep-${now.millisecondsSinceEpoch}';
+    var proofBlobId = '';
+    if (attachmentBytes != null && attachmentBytes.isNotEmpty) {
+      final compressed = await ImageCompressor.compressToLimit(attachmentBytes);
+      final sizeErr = FirestoreBlobStorageService.validateBytes(compressed);
+      if (sizeErr != null) {
+        throw Exception(sizeErr);
+      }
+      proofBlobId =
+          await FirestoreBlobStorageService(firestore: _firestore).uploadBlob(
+        collection: RentleyMediaCollection.paymentProofs,
+        documentId: paymentId,
+        bytes: compressed,
+        ownerUid: ownerId,
+        metadata: {
+          'partnerUid': lease.tenantId,
+          'propertyId': lease.propertyId,
+        },
+      );
+    }
+
+    final isCash = method.toLowerCase().contains('cash');
+    final mode = isCash ? SubmissionMode.cashHandover : SubmissionMode.digitalProof;
+    final cleanRef = (reference ?? '').trim();
+    final cleanDesc = attachmentName.trim().isNotEmpty
+        ? attachmentName.trim()
+        : 'Security deposit return slip';
+    final effectiveLabel =
+        paidAtLabel.trim().isNotEmpty ? paidAtLabel.trim() : 'Just now';
+
+    final payload = paymentToFirestoreMap(
+      id: paymentId,
+      agreementId: lease.id,
+      propertyId: lease.propertyId,
+      propertyTitle: lease.propertyTitle,
+      unitLabel: '',
+      ownerId: ownerId,
+      ownerName: ownerName,
+      tenantId: lease.tenantId,
+      tenantName: lease.tenantName,
+      amount: amount,
+      rentMonth: 'Security Deposit Return',
+      method: method,
+      mode: mode,
+      submittedAtLabel: effectiveLabel,
+      proofDescription: cleanDesc,
+      reference: cleanRef,
+      proofBlobId: proofBlobId,
+      direction: 'ownerToTenant',
+      status: OwnerPaymentStatus.pending,
+    );
+
+    await _firestore.collection('payments').doc(paymentId).set({
+      ...payload,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    await CrossUserNotificationService.notifyUser(
+      recipientUid: lease.tenantId,
+      title: 'Security Deposit Return Uploaded',
+      body:
+          '$ownerName uploaded a ৳$amount deposit return slip for ${lease.propertyTitle}. Open Payments to verify and confirm receipt.',
+      route: AppRoutes.payments,
+      firestore: _firestore,
+    );
+
+    return OwnerPaymentItem(
+      id: paymentId,
+      propertyTitle: lease.propertyTitle,
+      unitLabel: '',
+      tenantName: lease.tenantName,
+      tenantId: lease.tenantId,
+      amount: amount,
+      rentMonth: 'Security Deposit Return',
+      method: method,
+      submittedAt: effectiveLabel,
+      proofDescription: cleanDesc,
+      reference: cleanRef,
+      proofBlobId: proofBlobId,
+      direction: 'ownerToTenant',
+      status: OwnerPaymentStatus.pending,
+    );
   }
 }

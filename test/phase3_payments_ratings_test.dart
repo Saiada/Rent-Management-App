@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +9,7 @@ import 'package:rentley_app/core/models/owner_workspace_models.dart';
 import 'package:rentley_app/core/models/payment_submission_models.dart';
 import 'package:rentley_app/core/models/rating_model.dart';
 import 'package:rentley_app/core/models/tenant_history_models.dart';
+import 'package:rentley_app/core/services/image_compressor.dart';
 import 'package:rentley_app/core/services/payment_rating_mapper.dart';
 import 'package:rentley_app/features/auth/providers/auth_providers.dart';
 import 'package:rentley_app/features/owner/payments/providers/owner_payments_providers.dart';
@@ -121,6 +124,10 @@ void main() {
     final tenantRejected =
         tenantPaymentRecordFromFirestoreMap('pay-dig-1', digitalDoc);
     expect(tenantRejected.submittedAtLabel, contains('Rejected: Blurry TrxID'));
+    final historyRejected =
+        tenantHistoryPaymentFromFirestoreMap('pay-dig-1', digitalDoc);
+    expect(historyRejected.status, PaymentStatusKind.rejected);
+    expect(historyRejected.rejectionReason, 'Blurry TrxID');
   });
 
   test('recomputeUserRatingStats & RatingsNotifier enforce valid mutual ratings',
@@ -249,5 +256,53 @@ void main() {
       items.firstWhere((i) => i.id == 'opay-live-2').rejectionReason,
       'Unclear signature',
     );
+  });
+
+  test(
+      'Deposit return direction ownerToTenant & ImageCompressor preserve slip fields and size cap',
+      () async {
+    final depDoc = paymentToFirestoreMap(
+      id: 'dep-101',
+      agreementId: 'lease-prop-1',
+      propertyId: 'prop-1',
+      propertyTitle: 'Moon House',
+      unitLabel: '9B',
+      ownerId: 'uid-owner-1',
+      ownerName: 'Rafi Un Nisa',
+      tenantId: 'uid-tenant-1',
+      tenantName: 'Sara Hasan',
+      amount: 28000,
+      rentMonth: 'Security Deposit Return',
+      method: 'bKash / Nagad',
+      mode: SubmissionMode.digitalProof,
+      submittedAtLabel: '14 Dec 2026',
+      proofDescription: 'deposit_slip.jpg',
+      reference: 'BK99120',
+      proofBlobId: 'dep-101',
+      direction: 'ownerToTenant',
+      status: OwnerPaymentStatus.pending,
+    );
+
+    final ownerItem = ownerPaymentFromFirestoreMap('dep-101', depDoc);
+    expect(ownerItem.isDepositReturn, isTrue);
+    expect(ownerItem.proofBlobId, 'dep-101');
+    expect(ownerItem.rentMonth, 'Security Deposit Return');
+
+    final tenantRecord = tenantPaymentRecordFromFirestoreMap('dep-101', depDoc);
+    expect(tenantRecord.isDepositReturn, isTrue);
+    expect(tenantRecord.proofBlobId, 'dep-101');
+    expect(tenantRecord.propertyTitle, 'Moon House (9B)');
+    expect(tenantRecord.reference, 'BK99120');
+    expect(tenantRecord.status, PaymentRecordStatus.pendingApproval);
+
+    depDoc['status'] = 'confirmed';
+    expect(
+      tenantPaymentRecordFromFirestoreMap('dep-101', depDoc).status,
+      PaymentRecordStatus.approved,
+    );
+
+    final smallBytes = Uint8List.fromList([1, 2, 3, 4, 5]);
+    final out = await ImageCompressor.compressToLimit(smallBytes);
+    expect(out.length, 5);
   });
 }

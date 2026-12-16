@@ -1,7 +1,11 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/validators.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/profile_firestore_mapper.dart';
+import '../../../../core/services/runtime_env.dart';
 
 // TODO(Phase 3 - Member 3): Swap for Firestore users/ratings query by exact nidNumber
 const _demoTenants = <TenantSearchResult>[
@@ -117,6 +121,50 @@ final ownerTenantNidLookupProvider =
     FutureProvider.family<TenantSearchResult?, String>((ref, rawNid) async {
   final digits = rawNid.replaceAll(RegExp(r'\D'), '');
   if (validateBdNid(digits) != null) return null;
+
+  if (!isFlutterTest && FirebaseBootstrap.isReady) {
+    try {
+      final firestore = FirebaseFirestore.instance;
+      final userSnap = await firestore
+          .collection('users')
+          .where('nid.nidNumber', isEqualTo: digits)
+          .limit(1)
+          .get();
+      if (userSnap.docs.isNotEmpty) {
+        final doc = userSnap.docs.first;
+        var completed = <Map<String, dynamic>>[];
+        try {
+          final agreementsSnap = await firestore
+              .collection('agreements')
+              .where('tenantId', isEqualTo: doc.id)
+              .get();
+          completed = agreementsSnap.docs
+              .map((d) => d.data())
+              .where((a) => a['status'] == 'completed')
+              .toList();
+        } catch (_) {
+          // Cross-user agreements are restricted to participants by Firestore rules.
+        }
+        final ratingsSnap = await firestore
+            .collection('ratings')
+            .where('toUid', isEqualTo: doc.id)
+            .get();
+        final ownerRatings = ratingsSnap.docs
+            .map((d) => d.data())
+            .where((r) => r['fromRole'] == 'propertyOwner')
+            .toList();
+        return tenantSearchResultFromFirestore(
+          tenantUid: doc.id,
+          userData: doc.data(),
+          completedAgreements: completed,
+          ownerRatings: ownerRatings,
+        );
+      }
+    } catch (_) {
+      // Fall back to demo lookup cleanly when offline/unmatched.
+    }
+  }
+
   await Future.delayed(const Duration(milliseconds: 250));
   for (final t in _demoTenants) {
     if (t.nidNumber == digits) return t;
@@ -128,9 +176,11 @@ final ownerTenantNidLookupProvider =
 TenantSearchResult resolveTenantProfileFromApplication(
   OwnerApplicationItem app,
 ) {
-  for (final t in _demoTenants) {
-    if (t.id == app.tenantId || t.nidNumber == app.nidNumber) {
-      return t;
+  if (app.tenantId.startsWith('tenant-')) {
+    for (final t in _demoTenants) {
+      if (t.id == app.tenantId || t.nidNumber == app.nidNumber) {
+        return t;
+      }
     }
   }
   return TenantSearchResult(
@@ -139,10 +189,56 @@ TenantSearchResult resolveTenantProfileFromApplication(
     nidNumber: app.nidNumber,
     occupation: app.tenantOccupation,
     area: 'Dhaka',
-    trustScore: 90,
+    trustScore: computeTenantTrustScore(const []),
     avgRating: app.tenantRating,
     completedLeases: 0,
     endorsementSummary:
         'Verified Rentley applicant. No completed tenancy history yet.',
   );
+}
+
+// NEW UPDATE (Feedback #2 - Fetch Live Firestore Tenant Profile & Endorsements)
+Future<TenantSearchResult> loadTenantProfileForApplication(
+  OwnerApplicationItem app,
+) async {
+  final uid = app.tenantId.trim();
+  if (!isFlutterTest &&
+      FirebaseBootstrap.isReady &&
+      uid.isNotEmpty &&
+      !uid.startsWith('tenant-')) {
+    try {
+      final firestore = FirebaseFirestore.instance;
+      final userSnap = await firestore.collection('users').doc(uid).get();
+      if (userSnap.exists && userSnap.data() != null) {
+        var completed = <Map<String, dynamic>>[];
+        try {
+          final agreementsSnap = await firestore
+              .collection('agreements')
+              .where('tenantId', isEqualTo: uid)
+              .get();
+          completed = agreementsSnap.docs
+              .map((d) => d.data())
+              .where((a) => a['status'] == 'completed')
+              .toList();
+        } catch (_) {}
+        final ratingsSnap = await firestore
+            .collection('ratings')
+            .where('toUid', isEqualTo: uid)
+            .get();
+        final ownerRatings = ratingsSnap.docs
+            .map((d) => d.data())
+            .where((r) => r['fromRole'] == 'propertyOwner')
+            .toList();
+        return tenantSearchResultFromFirestore(
+          tenantUid: uid,
+          userData: userSnap.data()!,
+          completedAgreements: completed,
+          ownerRatings: ownerRatings,
+        );
+      }
+    } catch (_) {
+      // Fall back cleanly if offline.
+    }
+  }
+  return resolveTenantProfileFromApplication(app);
 }

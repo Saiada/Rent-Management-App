@@ -1,5 +1,10 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/browse_properties_models.dart';
 import '../../../../core/models/owner_models.dart';
 import '../../../../core/services/firebase_bootstrap.dart';
@@ -27,10 +32,30 @@ final browsePropertiesProvider =
 );
 
 class BrowsePropertiesNotifier extends AsyncNotifier<List<PropertyListing>> {
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
+
   @override
   Future<List<PropertyListing>> build() {
     final repo = ref.watch(browseRepositoryProvider);
     final scope = ref.watch(_browseUserScopeProvider);
+    _sub?.cancel();
+    if (!isFlutterTest &&
+        FirebaseBootstrap.isReady &&
+        !isDemoAccount(scope.email)) {
+      _sub = FirebaseFirestore.instance
+          .collection('properties')
+          .snapshots()
+          .listen((_) async {
+        try {
+          final latest = await repo.getVacantProperties(
+            excludeOwnerId: scope.id,
+            userEmail: scope.email,
+          );
+          state = AsyncData(latest);
+        } catch (_) {}
+      });
+      ref.onDispose(() => _sub?.cancel());
+    }
     return repo.getVacantProperties(
       excludeOwnerId: scope.id,
       userEmail: scope.email,
@@ -60,4 +85,51 @@ final ownerSearchProvider =
 
 final browseSearchQueryProvider = StateProvider<String>((ref) => '');
 final browseAreaFilterProvider = StateProvider<String>((ref) => 'All');
-final browseFavoritesProvider = StateProvider<Set<String>>((ref) => {});
+
+// Unified persisted wishlist shared across Browse Properties and Property Detail
+class WishlistNotifier extends Notifier<Set<String>> {
+  String _currentKey = 'rentley_wishlist_guest';
+
+  @override
+  Set<String> build() {
+    final scope = ref.watch(_browseUserScopeProvider);
+    final key = scope.id.trim().isNotEmpty
+        ? 'rentley_wishlist_${scope.id.trim()}'
+        : 'rentley_wishlist_guest';
+    _currentKey = key;
+    Future.microtask(() => _loadFromPrefs(key));
+    return const <String>{};
+  }
+
+  Future<void> _loadFromPrefs(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(key) ?? const <String>[];
+      if (_currentKey == key) {
+        state = saved.toSet();
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> toggle(String propertyId) async {
+    final updated = {...state};
+    final added = !updated.contains(propertyId);
+    if (added) {
+      updated.add(propertyId);
+    } else {
+      updated.remove(propertyId);
+    }
+    state = updated;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_currentKey, updated.toList());
+    } catch (_) {}
+    return added;
+  }
+}
+
+final wishlistProvider = NotifierProvider<WishlistNotifier, Set<String>>(
+  WishlistNotifier.new,
+);
+
+final browseFavoritesProvider = wishlistProvider;

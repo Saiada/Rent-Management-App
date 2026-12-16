@@ -21,6 +21,8 @@ class PropertyDetail {
   final LandlordSummary landlord;
   final List<LedgerBreakdownRow> ledger;
   final List<PropertyAmenity> amenities;
+  final bool isOccupied;
+  final String contractInfo;
 
   const PropertyDetail({
     required this.id,
@@ -37,6 +39,8 @@ class PropertyDetail {
     required this.landlord,
     required this.ledger,
     required this.amenities,
+    this.isOccupied = false,
+    this.contractInfo = '',
   });
 
   factory PropertyDetail.fromJson(Map<String, dynamic> json) {

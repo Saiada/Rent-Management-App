@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/owner_workspace_models.dart';
@@ -162,12 +163,15 @@ class MockOwnerPropertiesRepository implements OwnerPropertiesRepository {
 // NEW UPDATE (Mini Phase 3.2 - Live Cloud Firestore Owner Properties & Template Sync)
 class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
   final FirebaseFirestore? _firestoreOverride;
+  final FirebaseAuth? _authOverride;
   final MockOwnerPropertiesRepository _demoFallback;
 
   FirebaseOwnerPropertiesRepository({
     FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
     MockOwnerPropertiesRepository? demoFallback,
   })  : _firestoreOverride = firestore,
+        _authOverride = auth,
         _demoFallback = demoFallback ?? MockOwnerPropertiesRepository();
 
   FirebaseFirestore get _firestore =>
@@ -175,6 +179,15 @@ class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
 
   CollectionReference<Map<String, dynamic>> get _properties =>
       _firestore.collection('properties');
+
+  String _resolveOwnerUid(String fallbackOwnerId) {
+    if (_firestoreOverride != null) return fallbackOwnerId;
+    final liveUid = (_authOverride ?? FirebaseAuth.instance).currentUser?.uid;
+    if (liveUid == null || liveUid.trim().isEmpty) {
+      throw Exception('Your session expired. Please sign out and sign in again.');
+    }
+    return liveUid;
+  }
 
   @override
   Future<List<OwnerPropertyItem>> getProperties({
@@ -187,11 +200,38 @@ class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
         ownerEmail: ownerEmail,
       );
     }
-    if (ownerId.trim().isEmpty) return const [];
-    final snap = await _properties.where('ownerId', isEqualTo: ownerId).get();
-    final items = snap.docs
-        .map((doc) => propertyFromFirestoreMap(doc.id, doc.data()))
-        .toList();
+    final liveUid = _resolveOwnerUid(ownerId);
+    if (liveUid.trim().isEmpty) return const [];
+    final snap = await _properties.where('ownerId', isEqualTo: liveUid).get();
+    final activeByPropId = <String, String>{};
+    try {
+      final agSnap = await _firestore
+          .collection('agreements')
+          .where('ownerId', isEqualTo: liveUid)
+          .get();
+      for (final agDoc in agSnap.docs) {
+        final d = agDoc.data();
+        if ((d['status'] as String? ?? 'active') == 'active') {
+          final propId = d['propertyId'] as String? ?? '';
+          final tName = d['tenantName'] as String? ?? 'Active Tenant';
+          if (propId.isNotEmpty) {
+            activeByPropId[propId] = tName;
+          }
+        }
+      }
+    } catch (_) {}
+    final items = snap.docs.map((doc) {
+      final item = propertyFromFirestoreMap(doc.id, doc.data());
+      final activeTenant = activeByPropId[item.id];
+      if (!item.occupied && activeTenant != null) {
+        return item.copyWith(
+          occupied: true,
+          tenantName: activeTenant,
+          statusNote: 'Active Lease',
+        );
+      }
+      return item;
+    }).toList();
     return items;
   }
 
@@ -206,10 +246,14 @@ class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
     int ownerRatingCount = 0,
     OwnerLeaseTemplate? template,
   }) async {
-    if (isDemoAccount(ownerEmail) || ownerId.trim().isEmpty) return;
+    if (isDemoAccount(ownerEmail)) return;
+    final liveUid = _resolveOwnerUid(ownerId);
+    if (liveUid.trim().isEmpty) {
+      throw Exception('Your session expired. Please sign out and sign in again.');
+    }
     final map = propertyToFirestoreMap(
       property: property,
-      ownerId: ownerId,
+      ownerId: liveUid,
       ownerName: ownerName,
       ownerEmail: ownerEmail,
       ownerPhone: ownerPhone,
@@ -217,9 +261,11 @@ class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
       ownerRatingCount: ownerRatingCount,
       template: template,
     );
-    await _properties.doc(property.id).set({
+    final docRef = _properties.doc(property.id);
+    final existing = await docRef.get();
+    await docRef.set({
       ...map,
-      'createdAt': FieldValue.serverTimestamp(),
+      if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }
@@ -234,14 +280,18 @@ class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
     if (!snap.exists || snap.data() == null) return;
     // Guard: active (occupied) lease terms are only edited via tenant negotiation/counter-offer.
     if (snap.data()!['occupied'] == true) return;
-    final noticeMonths = (template.noticeDays / 30).round().clamp(1, 12);
+    final noticePeriodLabel = template.noticeDays < 30
+        ? '${template.noticeDays} Days'
+        : '${(template.noticeDays / 30).round().clamp(1, 12)} ${(template.noticeDays / 30).round().clamp(1, 12) == 1 ? 'Month' : 'Months'}';
     await docRef.set({
       'monthlyRent': template.monthlyRent,
       'securityDeposit': template.securityDeposit,
       'serviceCharge': template.serviceCharge,
-      'minLeaseDuration': '${template.leaseDurationMonths} Months',
-      'noticePeriod':
-          '$noticeMonths ${noticeMonths == 1 ? 'Month' : 'Months'}',
+      'minLeaseDuration':
+          '${template.leaseDurationMonths} ${template.leaseDurationMonths == 1 ? 'Month' : 'Months'}',
+      'noticePeriod': noticePeriodLabel,
+      'tenantPreference': template.tenantPreference,
+      'houseRules': template.houseRules,
       'leaseTemplate': template.toJson(),
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
@@ -270,10 +320,12 @@ class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
     required String ownerId,
     required String ownerEmail,
   }) async {
-    if (isDemoAccount(ownerEmail) || ownerId.trim().isEmpty) {
+    if (isDemoAccount(ownerEmail)) {
       return const [];
     }
-    final snap = await _properties.where('ownerId', isEqualTo: ownerId).get();
+    final liveUid = _resolveOwnerUid(ownerId);
+    if (liveUid.trim().isEmpty) return const [];
+    final snap = await _properties.where('ownerId', isEqualTo: liveUid).get();
     return snap.docs
         .map((doc) => templateFromFirestoreMap(doc.id, doc.data()))
         .toList();

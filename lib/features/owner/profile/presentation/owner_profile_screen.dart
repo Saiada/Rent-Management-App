@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -30,11 +31,22 @@ class _EndorsementEntry {
   });
 }
 
-class OwnerAccountProfileScreen extends ConsumerWidget {
+class OwnerAccountProfileScreen extends ConsumerStatefulWidget {
   const OwnerAccountProfileScreen({super.key});
 
-  String _maskNid(String n) =>
-      n.length < 8 ? n : '${n.substring(0, 4)}•••••••${n.substring(n.length - 4)}';
+  @override
+  ConsumerState<OwnerAccountProfileScreen> createState() =>
+      _OwnerAccountProfileScreenState();
+}
+
+class _OwnerAccountProfileScreenState
+    extends ConsumerState<OwnerAccountProfileScreen> {
+  // NEW UPDATE (Feedback #4 - Show / Hide Own NID on Owner Profile)
+  bool _showFullNid = false;
+
+  String _maskNid(String n, bool reveal) => (reveal || n.length < 8)
+      ? n
+      : '${n.substring(0, 4)}•••••••${n.substring(n.length - 4)}';
 
   void _showAllEndorsements(
     BuildContext context,
@@ -71,7 +83,7 @@ class OwnerAccountProfileScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final user = ref.watch(authStateProvider).value?.user;
     final isDemo = isDemoAccount(user?.email);
     final isDark = ref.watch(themeModeProvider) == ThemeMode.dark;
@@ -79,11 +91,13 @@ class OwnerAccountProfileScreen extends ConsumerWidget {
     final leaseAlerts = ref.watch(ownerLeaseAlertsProvider);
     final scheme = Theme.of(context).colorScheme;
 
+    final seenReviewIds = <String>{};
     final liveReviews = ref
         .watch(ratingsListProvider)
         .where((r) =>
             r.fromRole == AccountType.tenant &&
-            (r.toUid == user?.id || (isDemo && r.toUid == 'owner-rafiq')))
+            (r.toUid == user?.id || (isDemo && r.toUid == 'owner-rafiq')) &&
+            seenReviewIds.add(r.documentId))
         .map(
           (r) => _EndorsementEntry(
             authorName: r.fromName.isEmpty ? 'Rentley Tenant' : r.fromName,
@@ -260,28 +274,96 @@ class OwnerAccountProfileScreen extends ConsumerWidget {
                                   );
                               },
                             ),
+                            if (user?.phone.isNotEmpty == true)
+                              IconButton(
+                                tooltip: 'Copy Phone',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                icon: Icon(
+                                  Icons.copy_rounded,
+                                  size: 14,
+                                  color: scheme.primary,
+                                ),
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: user!.phone),
+                                  ).catchError((_) {});
+                                  ScaffoldMessenger.of(context)
+                                    ..clearSnackBars()
+                                    ..showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Phone number copied.'),
+                                      ),
+                                    );
+                                },
+                              ),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.greenAccent.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            user?.nid != null
-                                ? 'NID Verified ✓ • ${_maskNid(user!.nid!.nidNumber)}'
-                                : 'Verified Owner Mode',
-                            style: const TextStyle(
-                              color: AppColors.greenAccent,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.greenAccent
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                user?.nid != null
+                                    ? 'NID Verified ✓ • ${_maskNid(user!.nid!.nidNumber, _showFullNid)}'
+                                    : 'Verified Owner Mode',
+                                style: const TextStyle(
+                                  color: AppColors.greenAccent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                             ),
-                          ),
+                            if (user?.nid != null)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(
+                                    () => _showFullNid = !_showFullNid),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        _showFullNid
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined,
+                                        size: 14,
+                                        color: AppColors.navy,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        _showFullNid ? 'Hide' : 'Show',
+                                        style: const TextStyle(
+                                          color: AppColors.navy,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -294,7 +376,7 @@ class OwnerAccountProfileScreen extends ConsumerWidget {
                       builder: (ctx) => AlertDialog(
                         title: const Text('Rentley Owner ID'),
                         content: Text(
-                          'Name: ${user?.fullName ?? 'Owner'}\nEmail: ${user?.email ?? ''}\nPhone: ${user?.phone.isNotEmpty == true ? user!.phone : 'Not added'}\nNID: ${user?.nid != null ? _maskNid(user!.nid!.nidNumber) : 'Verified'}',
+                          'Name: ${user?.fullName ?? 'Owner'}\nEmail: ${user?.email ?? ''}\nPhone: ${user?.phone.isNotEmpty == true ? user!.phone : 'Not added'}\nNID: ${user?.nid != null ? _maskNid(user!.nid!.nidNumber, _showFullNid) : 'Verified'}',
                         ),
                         actions: [
                           TextButton(
@@ -371,9 +453,13 @@ class OwnerAccountProfileScreen extends ConsumerWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             for (int i = 0; i < 5; i++)
-                              const Icon(
-                                Icons.star_rounded,
-                                color: Colors.amber,
+                              Icon(
+                                allEndorsements.isEmpty
+                                    ? Icons.star_outline_rounded
+                                    : Icons.star_rounded,
+                                color: allEndorsements.isEmpty
+                                    ? Colors.white38
+                                    : Colors.amber,
                                 size: 17,
                               ),
                           ],

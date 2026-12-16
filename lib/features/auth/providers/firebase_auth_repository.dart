@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -37,6 +38,19 @@ class FirebaseAuthRepository implements AuthRepository {
 
   DocumentReference<Map<String, dynamic>> _userDoc(String uid) =>
       _firestore.collection('users').doc(uid);
+
+  Future<void> _syncUserDoc(User fbUser, AppUser user) async {
+    final normalized = user.copyWith(id: fbUser.uid);
+    final docRef = _userDoc(fbUser.uid);
+    final snap = await docRef.get();
+    final payload = <String, dynamic>{
+      ...normalized.toJson(),
+      'id': fbUser.uid,
+      if (!snap.exists) 'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    await docRef.set(payload, SetOptions(merge: true));
+  }
 
   Future<void> _saveProfileCache(AppUser user) async {
     try {
@@ -154,21 +168,14 @@ class FirebaseAuthRepository implements AuthRepository {
         if (needsNameRepair) {
           user = user.copyWith(fullName: resolvedName);
         }
-        if (forcePreferredRole &&
+        final roleChanged = forcePreferredRole &&
             preferredRole != null &&
-            user.accountType != preferredRole) {
+            user.accountType != preferredRole;
+        if (roleChanged) {
           user = user.copyWith(accountType: preferredRole);
-          await docRef.set({
-            if (needsNameRepair) 'fullName': user.fullName,
-            'accountType': user.accountType.name,
-            'roles': user.effectiveRoles.map((r) => r.name).toList(),
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
-        } else if (needsNameRepair) {
-          await docRef.set({
-            'fullName': user.fullName,
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
+        }
+        if (needsNameRepair || roleChanged) {
+          await _syncUserDoc(fbUser, user);
         }
         await _saveProfileCache(user);
         return user;
@@ -187,6 +194,7 @@ class FirebaseAuthRepository implements AuthRepository {
     final role = preferredRole ?? cached?.accountType ?? AccountType.tenant;
     final created = (cached != null)
         ? cached.copyWith(
+            id: fbUser.uid,
             fullName: name,
             accountType: role,
           )
@@ -199,11 +207,7 @@ class FirebaseAuthRepository implements AuthRepository {
             profileSetupComplete: false,
           );
     try {
-      await docRef.set({
-        ...created.toJson(),
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _syncUserDoc(fbUser, created);
     } catch (_) {
       // Non-fatal if Firestore rules/network temporarily reject.
     }
@@ -315,11 +319,7 @@ class FirebaseAuthRepository implements AuthRepository {
       );
       await _saveProfileCache(user);
       try {
-        await _userDoc(fbUser.uid).set({
-          ...user.toJson(),
-          'createdAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        await _syncUserDoc(fbUser, user);
       } catch (_) {
         // Local profile cache keeps the registered name & phone even if Firestore is offline.
       }
@@ -346,16 +346,27 @@ class FirebaseAuthRepository implements AuthRepository {
     }
 
     try {
-      final googleUser = await _googleSignIn.signIn();
-      if (googleUser == null) {
-        throw Exception('Google sign-in was cancelled.');
+      UserCredential userCred;
+      String? fallbackDisplayName;
+      if (kIsWeb && _googleSignInOverride == null) {
+        final provider = GoogleAuthProvider()
+          ..addScope('email')
+          ..setCustomParameters({'prompt': 'select_account'});
+        userCred = await _auth.signInWithPopup(provider);
+        fallbackDisplayName = userCred.user?.displayName;
+      } else {
+        final googleUser = await _googleSignIn.signIn();
+        if (googleUser == null) {
+          throw Exception('Google sign-in was cancelled.');
+        }
+        final googleAuth = await googleUser.authentication;
+        final credential = GoogleAuthProvider.credential(
+          accessToken: googleAuth.accessToken,
+          idToken: googleAuth.idToken,
+        );
+        userCred = await _auth.signInWithCredential(credential);
+        fallbackDisplayName = googleUser.displayName;
       }
-      final googleAuth = await googleUser.authentication;
-      final credential = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
-      );
-      final userCred = await _auth.signInWithCredential(credential);
       final fbUser = userCred.user;
       if (fbUser == null) {
         throw Exception('Google authentication failed.');
@@ -363,7 +374,7 @@ class FirebaseAuthRepository implements AuthRepository {
       return await _loadOrCreateProfile(
         fbUser,
         preferredRole: accountType,
-        fallbackName: googleUser.displayName ?? fullName,
+        fallbackName: fallbackDisplayName ?? fullName,
         forcePreferredRole: accountType != null,
       );
     } on FirebaseAuthException catch (e) {
@@ -419,10 +430,7 @@ class FirebaseAuthRepository implements AuthRepository {
     );
     await _saveProfileCache(updated);
     try {
-      await _userDoc(fbUser.uid).set({
-        ...updated.toJson(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _syncUserDoc(fbUser, updated);
     } catch (_) {}
     if (syncedName.isNotEmpty) {
       await fbUser.updateDisplayName(syncedName);
@@ -453,16 +461,13 @@ class FirebaseAuthRepository implements AuthRepository {
             address: current.nid!.address,
           );
     final updated = current.copyWith(
+      id: fbUser.uid,
       fullName: trimmed,
       nid: updatedNid,
     );
     await _saveProfileCache(updated);
     try {
-      await _userDoc(fbUser.uid).set({
-        'fullName': updated.fullName,
-        'nid': updated.nid?.toJson(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _syncUserDoc(fbUser, updated);
     } catch (_) {}
     await fbUser.updateDisplayName(trimmed);
     return updated;
@@ -479,13 +484,10 @@ class FirebaseAuthRepository implements AuthRepository {
       return _demoFallback.updatePhoneNumber(phone: normalized);
     }
     final current = await _loadOrCreateProfile(fbUser);
-    final updated = current.copyWith(phone: normalized);
+    final updated = current.copyWith(id: fbUser.uid, phone: normalized);
     await _saveProfileCache(updated);
     try {
-      await _userDoc(fbUser.uid).set({
-        'phone': normalized,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _syncUserDoc(fbUser, updated);
     } catch (_) {}
     return updated;
   }
@@ -497,14 +499,10 @@ class FirebaseAuthRepository implements AuthRepository {
       return _demoFallback.switchActiveRole(role: role);
     }
     final current = await _loadOrCreateProfile(fbUser);
-    final updated = current.copyWith(accountType: role);
+    final updated = current.copyWith(id: fbUser.uid, accountType: role);
     await _saveProfileCache(updated);
     try {
-      await _userDoc(fbUser.uid).set({
-        'accountType': updated.accountType.name,
-        'roles': updated.effectiveRoles.map((r) => r.name).toList(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _syncUserDoc(fbUser, updated);
     } catch (_) {}
     return updated;
   }

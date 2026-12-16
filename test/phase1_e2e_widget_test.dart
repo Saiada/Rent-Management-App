@@ -91,7 +91,7 @@ void main() {
     );
     await tapButton(tester, find.text('Submit Review'));
     await tester.pumpAndSettle();
-    expect(find.text('Rated Tenant • 5/5'), findsOneWidget);
+    expect(find.text('Rated Samira Khan • 5/5'), findsOneWidget);
 
     // Tab 4: Owner Profile -> Dark Mode -> Switch to Tenant Mode
     await tapButton(

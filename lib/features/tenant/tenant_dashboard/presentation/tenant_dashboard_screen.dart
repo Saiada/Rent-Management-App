@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -586,6 +587,54 @@ class _LeaseCard extends StatelessWidget {
                           ),
                         ],
                       ),
+                      if (lease.landlordPhone.trim().isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            const Icon(Icons.phone_outlined,
+                                size: 13, color: AppColors.greenAccent),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                lease.landlordPhone,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.navy,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Copy Owner Phone',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 26,
+                                minHeight: 26,
+                              ),
+                              icon: const Icon(
+                                Icons.copy_rounded,
+                                size: 14,
+                                color: AppColors.navy,
+                              ),
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: lease.landlordPhone),
+                                ).catchError((_) {});
+                                ScaffoldMessenger.of(context)
+                                  ..clearSnackBars()
+                                  ..showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Phone number copied.'),
+                                    ),
+                                  );
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -594,13 +643,35 @@ class _LeaseCard extends StatelessWidget {
                   tooltip: 'View Owner Profile',
                   icon: const Icon(Icons.person_search_outlined,
                       color: AppColors.lightBlue),
-                  onPressed: () =>
-                      context.go(AppRoutes.ownerProfile('owner-rafiq')),
+                  onPressed: () => context.push(
+                    AppRoutes.ownerProfile(
+                      lease.ownerId.isNotEmpty ? lease.ownerId : 'owner-rafiq',
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 12),
+          if (lease.leaseStart.isAfter(DateTime.now())) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.lightBlue.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'Upcoming Lease • Move-in ${dateFmt.format(lease.leaseStart)}',
+                style: const TextStyle(
+                  color: AppColors.navy,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
           _infoRow('Validity:',
               '${dateFmt.format(lease.leaseStart)} – ${dateFmt.format(lease.leaseEnd)}'),
           const SizedBox(height: 8),

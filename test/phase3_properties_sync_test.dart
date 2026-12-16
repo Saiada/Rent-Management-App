@@ -6,12 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:rentley_app/core/models/auth_models.dart';
+import 'package:rentley_app/core/models/browse_properties_models.dart';
 import 'package:rentley_app/core/models/owner_workspace_models.dart';
 import 'package:rentley_app/core/routing/app_router.dart';
 import 'package:rentley_app/core/services/property_firestore_mapper.dart';
 import 'package:rentley_app/core/services/storage_service.dart';
 import 'package:rentley_app/features/auth/providers/auth_providers.dart';
 import 'package:rentley_app/features/owner/properties/providers/owner_properties_providers.dart';
+import 'package:rentley_app/features/tenant/browse_properties/providers/browse_providers.dart';
 import 'package:rentley_app/main.dart';
 
 void main() {
@@ -27,7 +29,7 @@ void main() {
 
   Future<void> tapButton(WidgetTester tester, Finder finder) async {
     await tester.ensureVisible(finder);
-    await tester.pump();
+    await tester.pumpAndSettle();
     await tester.tap(finder);
   }
 
@@ -89,9 +91,12 @@ void main() {
       monthlyRent: 50000,
       securityDeposit: 100000,
       serviceCharge: 4500,
-      leaseDurationMonths: 24,
-      noticeDays: 90,
+      leaseDurationMonths: 2,
+      noticeDays: 15,
       paymentMethod: 'Bank Transfer Only',
+      paymentWindow: '1st to 10th',
+      tenantPreference: 'Students',
+      houseRules: 'Quiet hours after 11 PM.',
       tenantPaysUtilities: true,
       renewalByMutualAgreement: true,
     );
@@ -111,11 +116,16 @@ void main() {
     expect(parsedProp.monthlyRent, 50000);
     expect(parsedProp.securityDeposit, 100000);
     expect(parsedProp.serviceCharge, 4500);
+    expect(parsedProp.minLeaseDuration, '2 Months');
+    expect(parsedProp.noticePeriod, '15 Days');
 
     final parsedTpl = templateFromFirestoreMap('prop-sync-1', firestoreMap);
-    expect(parsedTpl.leaseDurationMonths, 24);
-    expect(parsedTpl.noticeDays, 90);
+    expect(parsedTpl.leaseDurationMonths, 2);
+    expect(parsedTpl.noticeDays, 15);
     expect(parsedTpl.paymentMethod, 'Bank Transfer Only');
+    expect(parsedTpl.paymentWindow, '1st to 10th');
+    expect(parsedTpl.tenantPreference, 'Students');
+    expect(parsedTpl.houseRules, 'Quiet hours after 11 PM.');
 
     final listing = listingFromFirestoreMap('prop-sync-1', firestoreMap);
     expect(listing.landlordName, 'Rafiun Islam');
@@ -132,10 +142,21 @@ void main() {
     expect(review.landlordName, 'Rafiun Islam');
     expect(review.agreedMonthlyRent, 50000);
     expect(review.securityDeposit, 100000);
-    expect(review.tenancyDuration, '24 Months');
+    expect(review.tenancyDuration, '2 Months');
+    expect(review.rentPaymentWindow, '1st to 10th');
     expect(review.rentPaymentNote, 'Bank Transfer Only');
-    expect(review.clauses.any((c) => c.body.contains('No commercial use.')),
-        isTrue);
+    expect(
+      review.clauses.any((c) => c.body.contains('Students')),
+      isTrue,
+    );
+    expect(
+      review.clauses.any((c) => c.body.contains('15 days')),
+      isTrue,
+    );
+    expect(
+      review.clauses.any((c) => c.body.contains('Quiet hours after 11 PM.')),
+      isTrue,
+    );
   });
 
   test(
@@ -364,10 +385,32 @@ void main() {
       '72000',
     );
     await tester.scrollUntilVisible(
+      find.text('Minimum Lease Duration'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(
+      tester,
+      find.widgetWithText(DropdownButtonFormField<String>, 'Minimum Lease Duration'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 month'), findsWidgets);
+    await tapButton(tester, find.text('2 months').last);
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Property Photo (Optional)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Property Photo (Optional)'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
       find.text('Save Property & Generate Lease Link'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
     await tapButton(tester, find.text('Save Property & Generate Lease Link'));
     await tester.pumpAndSettle();
     await tapButton(tester, find.text('Done'));
@@ -391,6 +434,9 @@ void main() {
     expect(find.text('Uttara Pearl Flat 3C'), findsOneWidget);
     await tapButton(tester, find.text('Edit Template'));
     await tester.pumpAndSettle();
+    expect(find.text('Rent Payment Window'), findsOneWidget);
+    expect(find.text('Tenant Preference'), findsOneWidget);
+    expect(find.text('House Rules / Custom Clauses'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Default Monthly Rent (BDT)'),
       '39000',
@@ -481,5 +527,87 @@ void main() {
 
     expect(find.text('Lease Review'), findsOneWidget);
     expect(find.textContaining('Palm Residency'), findsAtLeastNWidgets(1));
+  });
+
+  test('listingFromFirestoreMap & detailFromFirestoreMap surface On Contract status for occupied properties',
+      () {
+    final occupiedDoc = {
+      'id': 'prop-occ-1',
+      'ownerId': 'uid-owner-1',
+      'ownerName': 'Rafiun Islam',
+      'title': 'Green View',
+      'unitLabel': 'Flat 2B',
+      'address': 'Banani, Dhaka',
+      'area': 'Banani',
+      'monthlyRent': 38000,
+      'occupied': true,
+      'status': 'occupied',
+      'minLeaseDuration': '12 Months',
+      'leaseTemplate': {
+        'monthlyRent': 38000,
+        'securityDeposit': 76000,
+        'serviceCharge': 2500,
+        'leaseDurationMonths': 12,
+        'noticeDays': 60,
+      },
+    };
+    final listing = listingFromFirestoreMap('prop-occ-1', occupiedDoc);
+    expect(listing.isOccupied, isTrue);
+    expect(listing.contractInfo, 'On Contract • 12 Months');
+
+    final detail = detailFromFirestoreMap('prop-occ-1', occupiedDoc);
+    expect(detail.isOccupied, isTrue);
+    expect(detail.moveInReady, isFalse);
+    expect(detail.contractInfo, 'On Contract • 12 Months');
+    expect(detail.landlord.name, 'Rafiun Islam');
+  });
+
+  test('Vacant property maps to readyForLease and occupied property with end label surfaces end date',
+      () async {
+    final vacantDoc = {
+      'id': 'prop-x-1',
+      'ownerId': 'uid-x',
+      'ownerName': 'Owner X',
+      'title': 'X Heights',
+      'unitLabel': 'Flat 1A',
+      'address': 'Road 3, Banani, Dhaka',
+      'area': 'Banani',
+      'monthlyRent': 35000,
+      'occupied': false,
+      'status': 'vacant',
+    };
+    final vacantListing = listingFromFirestoreMap('prop-x-1', vacantDoc);
+    expect(vacantListing.isOccupied, isFalse);
+    expect(vacantListing.status, PropertyStatus.readyForLease);
+    expect(vacantListing.contractInfo, isEmpty);
+
+    final occupiedWithEnd = {
+      ...vacantDoc,
+      'occupied': true,
+      'status': 'occupied',
+      'tenantName': 'Tenant Y',
+      'activeLeaseEndMillis': DateTime(2027, 12, 15).millisecondsSinceEpoch,
+      'activeLeaseEndLabel': '15 Dec 2027',
+    };
+    final occListing = listingFromFirestoreMap('prop-x-1', occupiedWithEnd);
+    expect(occListing.isOccupied, isTrue);
+    expect(occListing.contractInfo, 'On an Active Lease • Ends 15 Dec 2027');
+
+    final occDetail = detailFromFirestoreMap('prop-x-1', occupiedWithEnd);
+    expect(occDetail.isOccupied, isTrue);
+    expect(occDetail.moveInReady, isFalse);
+    expect(occDetail.contractInfo, 'On an Active Lease • Ends 15 Dec 2027');
+
+    // Unified WishlistNotifier persists & toggles cleanly for Tenant Z
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect(container.read(wishlistProvider), isEmpty);
+    final added = await container.read(wishlistProvider.notifier).toggle('prop-x-1');
+    expect(added, isTrue);
+    expect(container.read(wishlistProvider), contains('prop-x-1'));
+    final removed =
+        await container.read(wishlistProvider.notifier).toggle('prop-x-1');
+    expect(removed, isFalse);
+    expect(container.read(wishlistProvider), isEmpty);
   });
 }

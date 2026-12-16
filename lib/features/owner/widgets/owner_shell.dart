@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/routing/app_router.dart';
 import '../../../core/widgets/responsive.dart';
+import '../../notifications/providers/notifications_providers.dart';
 
-class OwnerShell extends StatelessWidget {
+class OwnerShell extends ConsumerWidget {
   final Widget child;
   final int currentIndex;
 
@@ -31,7 +33,9 @@ class OwnerShell extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Keep cross-user Firestore notifications listener active across all owner tabs.
+    ref.watch(inAppNotificationsProvider);
     final scheme = Theme.of(context).colorScheme;
     if (Responsive.isWide(context)) {
       return Scaffold(

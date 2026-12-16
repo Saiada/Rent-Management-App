@@ -1,11 +1,13 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/property_detail_models.dart';
 import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/property_firestore_mapper.dart';
 import '../../../../core/services/runtime_env.dart';
 import 'property_detail_repository.dart';
 
-// UPDATED SECTION (Mini Phase 3.2 - Live Firestore Property Detail when Firebase is active)
+// UPDATED SECTION (Live Firestore stream so Z sees occupancy immediately when Y confirms)
 final propertyDetailRepositoryProvider = Provider<PropertyDetailRepository>((ref) {
   if (!isFlutterTest && FirebaseBootstrap.isReady) {
     return FirebasePropertyDetailRepository();
@@ -13,13 +15,22 @@ final propertyDetailRepositoryProvider = Provider<PropertyDetailRepository>((ref
   return MockPropertyDetailRepository();
 });
 
-// .family — one cached detail per property id, matched by route param.
-final propertyDetailProvider =
-    FutureProvider.family<PropertyDetail, String>((ref, propertyId) {
+// .family.autoDispose — streams live updates from Cloud Firestore in production,
+// and resolves cleanly from MockPropertyDetailRepository during tests.
+final propertyDetailProvider = StreamProvider.autoDispose
+    .family<PropertyDetail, String>((ref, propertyId) {
   final repo = ref.watch(propertyDetailRepositoryProvider);
-  return repo.getPropertyDetail(propertyId);
+  if (!isFlutterTest && FirebaseBootstrap.isReady) {
+    return FirebaseFirestore.instance
+        .collection('properties')
+        .doc(propertyId)
+        .snapshots()
+        .asyncMap((snap) {
+      if (snap.exists && snap.data() != null) {
+        return detailFromFirestoreMap(snap.id, snap.data()!);
+      }
+      return repo.getPropertyDetail(propertyId);
+    });
+  }
+  return Stream.fromFuture(repo.getPropertyDetail(propertyId));
 });
-
-// Heart state is shared with the browse screen so a favorite
-// tapped here is already filled when the user goes back.
-final propertyDetailFavoritesProvider = StateProvider<Set<String>>((ref) => {});

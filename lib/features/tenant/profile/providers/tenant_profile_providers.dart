@@ -2,17 +2,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/models/tenant_profile_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
 import 'tenant_profile_repository.dart';
 
-// Swap mock for Firebase here. ONLY change needed.
+// UPDATED SECTION (Mini Phase 4.2 - Live Firestore Tenant Profile when Firebase is active)
 final tenantProfileRepositoryProvider = Provider<TenantProfileRepository>(
-  (ref) => MockTenantProfileRepository(),
+  (ref) {
+    if (!isFlutterTest && FirebaseBootstrap.isReady) {
+      return FirebaseTenantProfileRepository();
+    }
+    return MockTenantProfileRepository();
+  },
 );
 
-final profileTenantIdProvider = Provider<String>((ref) {
+final _profileScopeProvider = Provider<({String id, String email})>((ref) {
   final user = ref.watch(authStateProvider).value?.user;
-  return user?.id ?? 'tenant-demo-001';
+  return (id: user?.id ?? 'tenant-demo-001', email: user?.email ?? '');
+});
+
+final profileTenantIdProvider = Provider<String>((ref) {
+  return ref.watch(_profileScopeProvider).id;
 });
 
 final tenantProfileProvider =
@@ -24,14 +35,16 @@ class TenantProfileNotifier extends AsyncNotifier<TenantProfileData> {
   @override
   Future<TenantProfileData> build() {
     final repo = ref.watch(tenantProfileRepositoryProvider);
-    return repo.getProfile(ref.watch(profileTenantIdProvider));
+    final scope = ref.watch(_profileScopeProvider);
+    return repo.getProfile(scope.id, email: scope.email);
   }
 
   Future<void> refresh() async {
+    final scope = ref.read(_profileScopeProvider);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() => ref
         .read(tenantProfileRepositoryProvider)
-        .getProfile(ref.read(profileTenantIdProvider)));
+        .getProfile(scope.id, email: scope.email));
   }
 }
 

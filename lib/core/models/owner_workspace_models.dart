@@ -1,7 +1,14 @@
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
 import 'application_model.dart';
 
-enum OwnerApplicationStatus { pending, negotiating, approved, rejected }
+enum OwnerApplicationStatus {
+  pending,
+  negotiating,
+  ownerApproved,
+  approved,
+  completed,
+  rejected,
+}
 
 enum OwnerPaymentStatus { pending, confirmed, rejected }
 
@@ -119,7 +126,9 @@ class OwnerApplicationItem {
   final bool vacateNoticeSubmitted;
   // NEW UPDATE (Mini Phase 4.1 - Phone Privacy & Communication Thread)
   final bool sharePhoneBeforeApproval;
+  final String ownerPhone;
   final List<LeaseNegotiationMessage> messages;
+  final int createdAtMillis;
 
   const OwnerApplicationItem({
     required this.id,
@@ -144,7 +153,9 @@ class OwnerApplicationItem {
     this.currentLeaseEndLabel,
     this.vacateNoticeSubmitted = false,
     this.sharePhoneBeforeApproval = false,
+    this.ownerPhone = '',
     this.messages = const [],
+    this.createdAtMillis = 0,
   });
 
   bool get canActivateNow => !hasCurrentActiveLease || vacateNoticeSubmitted;
@@ -156,7 +167,9 @@ class OwnerApplicationItem {
     String? negotiationNote,
     OwnerApplicationStatus? status,
     bool? sharePhoneBeforeApproval,
+    String? ownerPhone,
     List<LeaseNegotiationMessage>? messages,
+    int? createdAtMillis,
   }) =>
       OwnerApplicationItem(
         id: id,
@@ -182,7 +195,9 @@ class OwnerApplicationItem {
         vacateNoticeSubmitted: vacateNoticeSubmitted,
         sharePhoneBeforeApproval:
             sharePhoneBeforeApproval ?? this.sharePhoneBeforeApproval,
+        ownerPhone: ownerPhone ?? this.ownerPhone,
         messages: messages ?? this.messages,
+        createdAtMillis: createdAtMillis ?? this.createdAtMillis,
       );
 }
 
@@ -204,6 +219,9 @@ class OwnerActiveLease {
   final DateTime endDate;
   final String paymentMethod;
   final int noticeDays;
+  final bool vacateNoticeSubmitted;
+  final bool vacateAcceptedByOwner;
+  final String ownerPhone;
 
   const OwnerActiveLease({
     required this.id,
@@ -223,7 +241,40 @@ class OwnerActiveLease {
     required this.endDate,
     required this.paymentMethod,
     required this.noticeDays,
+    this.vacateNoticeSubmitted = false,
+    this.vacateAcceptedByOwner = false,
+    this.ownerPhone = '',
   });
+
+  OwnerActiveLease copyWith({
+    DateTime? endDate,
+    bool? vacateNoticeSubmitted,
+    bool? vacateAcceptedByOwner,
+  }) =>
+      OwnerActiveLease(
+        id: id,
+        propertyId: propertyId,
+        propertyTitle: propertyTitle,
+        address: address,
+        tenantId: tenantId,
+        tenantName: tenantName,
+        tenantOccupation: tenantOccupation,
+        tenantPhone: tenantPhone,
+        tenantEmail: tenantEmail,
+        tenantNid: tenantNid,
+        monthlyRent: monthlyRent,
+        securityDeposit: securityDeposit,
+        serviceCharge: serviceCharge,
+        startDate: startDate,
+        endDate: endDate ?? this.endDate,
+        paymentMethod: paymentMethod,
+        noticeDays: noticeDays,
+        vacateNoticeSubmitted:
+            vacateNoticeSubmitted ?? this.vacateNoticeSubmitted,
+        vacateAcceptedByOwner:
+            vacateAcceptedByOwner ?? this.vacateAcceptedByOwner,
+        ownerPhone: ownerPhone,
+      );
 }
 
 class OwnerLeaseTemplate {
@@ -239,6 +290,10 @@ class OwnerLeaseTemplate {
   final String paymentMethod;
   final bool tenantPaysUtilities;
   final bool renewalByMutualAgreement;
+  // NEW UPDATE (Feedback #7 - Expanded Editable Lease Template Terms)
+  final String paymentWindow;
+  final String tenantPreference;
+  final String houseRules;
 
   const OwnerLeaseTemplate({
     required this.id,
@@ -253,6 +308,9 @@ class OwnerLeaseTemplate {
     required this.paymentMethod,
     required this.tenantPaysUtilities,
     required this.renewalByMutualAgreement,
+    this.paymentWindow = '1st to 5th',
+    this.tenantPreference = 'Any',
+    this.houseRules = '',
   });
 
   OwnerLeaseTemplate copyWith({
@@ -264,6 +322,9 @@ class OwnerLeaseTemplate {
     String? paymentMethod,
     bool? tenantPaysUtilities,
     bool? renewalByMutualAgreement,
+    String? paymentWindow,
+    String? tenantPreference,
+    String? houseRules,
   }) =>
       OwnerLeaseTemplate(
         id: id,
@@ -279,6 +340,9 @@ class OwnerLeaseTemplate {
         tenantPaysUtilities: tenantPaysUtilities ?? this.tenantPaysUtilities,
         renewalByMutualAgreement:
             renewalByMutualAgreement ?? this.renewalByMutualAgreement,
+        paymentWindow: paymentWindow ?? this.paymentWindow,
+        tenantPreference: tenantPreference ?? this.tenantPreference,
+        houseRules: houseRules ?? this.houseRules,
       );
 
   // NEW UPDATE (Mini Phase 3.2 - Firestore Template Serialization)
@@ -295,6 +359,9 @@ class OwnerLeaseTemplate {
         'paymentMethod': paymentMethod,
         'tenantPaysUtilities': tenantPaysUtilities,
         'renewalByMutualAgreement': renewalByMutualAgreement,
+        'paymentWindow': paymentWindow,
+        'tenantPreference': tenantPreference,
+        'houseRules': houseRules,
       };
 
   factory OwnerLeaseTemplate.fromJson(Map<String, dynamic> json) =>
@@ -314,6 +381,9 @@ class OwnerLeaseTemplate {
         tenantPaysUtilities: json['tenantPaysUtilities'] as bool? ?? true,
         renewalByMutualAgreement:
             json['renewalByMutualAgreement'] as bool? ?? true,
+        paymentWindow: json['paymentWindow'] as String? ?? '1st to 5th',
+        tenantPreference: json['tenantPreference'] as String? ?? 'Any',
+        houseRules: json['houseRules'] as String? ?? '',
       );
 }
 
@@ -352,6 +422,8 @@ class OwnerPaymentItem {
   final String submittedAt;
   final String proofDescription;
   final String reference;
+  final String proofBlobId;
+  final String direction;
   final OwnerPaymentStatus status;
   final String rejectionReason;
 
@@ -367,9 +439,13 @@ class OwnerPaymentItem {
     required this.submittedAt,
     required this.proofDescription,
     required this.reference,
+    this.proofBlobId = '',
+    this.direction = 'tenantToOwner',
     required this.status,
     this.rejectionReason = '',
   });
+
+  bool get isDepositReturn => direction == 'ownerToTenant';
 
   OwnerPaymentItem copyWith({
     OwnerPaymentStatus? status,
@@ -387,6 +463,8 @@ class OwnerPaymentItem {
         submittedAt: submittedAt,
         proofDescription: proofDescription,
         reference: reference,
+        proofBlobId: proofBlobId,
+        direction: direction,
         status: status ?? this.status,
         rejectionReason: rejectionReason ?? this.rejectionReason,
       );

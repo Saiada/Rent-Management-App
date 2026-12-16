@@ -1,4 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/models/owner_models.dart';
+import '../../../../core/services/profile_firestore_mapper.dart';
 
 abstract class OwnerProfileRepository {
   Future<OwnerProfileData> getOwnerProfile(String ownerId);
@@ -122,5 +125,63 @@ class MockOwnerProfileRepository implements OwnerProfileRepository {
     final profile = _profiles[ownerId];
     if (profile == null) throw Exception('Owner not found.');
     return profile;
+  }
+}
+
+// NEW UPDATE (Mini Phase 4.2 - Live Firestore Owner Profile for Tenant inspection)
+class FirebaseOwnerProfileRepository implements OwnerProfileRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockOwnerProfileRepository _demoFallback;
+
+  FirebaseOwnerProfileRepository({
+    FirebaseFirestore? firestore,
+    MockOwnerProfileRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockOwnerProfileRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  @override
+  Future<OwnerProfileData> getOwnerProfile(String ownerId) async {
+    if (ownerId.startsWith('owner-')) {
+      return _demoFallback.getOwnerProfile(ownerId);
+    }
+    final userSnap = await _firestore.collection('users').doc(ownerId).get();
+    if (!userSnap.exists || userSnap.data() == null) {
+      return OwnerProfileData(
+        id: ownerId,
+        name: 'Verified Owner',
+        nidNumber: '',
+        area: 'Dhaka',
+        rating: 0.0,
+        reviewCount: 0,
+        memberSinceLabel: '2026',
+        responseRateLabel: '—',
+        properties: const [],
+        reviews: const [],
+      );
+    }
+    final propsSnap = await _firestore
+        .collection('properties')
+        .where('ownerId', isEqualTo: ownerId)
+        .get();
+    final ratingsSnap = await _firestore
+        .collection('ratings')
+        .where('toUid', isEqualTo: ownerId)
+        .get();
+    final tenantRatings = ratingsSnap.docs
+        .map((d) => d.data())
+        .where((r) => r['fromRole'] == 'tenant')
+        .toList();
+
+    return ownerProfileFromFirestore(
+      ownerId: ownerId,
+      userData: userSnap.data()!,
+      propertyDocs: propsSnap.docs
+          .map((d) => <String, dynamic>{...d.data(), 'id': d.id})
+          .toList(),
+      tenantRatings: tenantRatings,
+    );
   }
 }

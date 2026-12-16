@@ -54,12 +54,15 @@ class LeaseDetails {
   final String specs;
   final String address;
   final String leaseLengthLabel;
+  final String ownerId;
   final String landlordName;
+  final String landlordPhone;
   final String landlordPhotoUrl;
   final double landlordRating;
   final DateTime leaseStart;
   final DateTime leaseEnd;
   final double securityDeposit;
+  final bool vacateAcceptedByOwner;
 
   const LeaseDetails({
     required this.propertyPhotoUrl,
@@ -67,12 +70,15 @@ class LeaseDetails {
     required this.specs,
     required this.address,
     required this.leaseLengthLabel,
+    this.ownerId = '',
     required this.landlordName,
+    this.landlordPhone = '',
     required this.landlordPhotoUrl,
     required this.landlordRating,
     required this.leaseStart,
     required this.leaseEnd,
     required this.securityDeposit,
+    this.vacateAcceptedByOwner = false,
   });
 
   factory LeaseDetails.fromJson(Map<String, dynamic> json) {
@@ -82,12 +88,15 @@ class LeaseDetails {
       specs: json['specs'] as String,
       address: json['address'] as String,
       leaseLengthLabel: json['leaseLengthLabel'] as String,
+      ownerId: json['ownerId'] as String? ?? '',
       landlordName: json['landlordName'] as String,
+      landlordPhone: json['landlordPhone'] as String? ?? '',
       landlordPhotoUrl: json['landlordPhotoUrl'] as String? ?? '',
       landlordRating: (json['landlordRating'] as num).toDouble(),
       leaseStart: DateTime.parse(json['leaseStart'] as String),
       leaseEnd: DateTime.parse(json['leaseEnd'] as String),
       securityDeposit: (json['securityDeposit'] as num).toDouble(),
+      vacateAcceptedByOwner: json['vacateAcceptedByOwner'] as bool? ?? false,
     );
   }
 }

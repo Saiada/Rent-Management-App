@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/formatters.dart';
 import '../../../../core/models/owner_workspace_models.dart';
 import '../../../../core/theme/colors.dart';
+import '../../../auth/providers/auth_providers.dart';
 
-class OwnerLeaseDetailScreen extends StatelessWidget {
+class OwnerLeaseDetailScreen extends ConsumerWidget {
   final OwnerActiveLease lease;
 
   const OwnerLeaseDetailScreen({super.key, required this.lease});
-
-  String _maskNid(String n) =>
-      n.length < 8 ? n : '${n.substring(0, 4)}•••••••${n.substring(n.length - 4)}';
 
   String _fmtDate(DateTime d) {
     final dd = d.day.toString().padLeft(2, '0');
@@ -19,8 +19,11 @@ class OwnerLeaseDetailScreen extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final ownerName =
+        (ref.watch(authStateProvider).value?.user?.fullName ?? '').trim();
+    final ownerDisplay = ownerName.isNotEmpty ? ownerName : 'Verified Owner';
     final totalDue = lease.monthlyRent + lease.serviceCharge;
     final months =
         ((lease.endDate.difference(lease.startDate).inDays) / 30).round();
@@ -124,7 +127,38 @@ class OwnerLeaseDetailScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   _kvRow(scheme, 'Tenant Name', lease.tenantName),
                   _kvRow(scheme, 'Occupation', lease.tenantOccupation),
-                  _kvRow(scheme, 'Verified NID', _maskNid(lease.tenantNid)),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: _kvRow(
+                          scheme,
+                          'Verified NID',
+                          lease.tenantNid.trim().isNotEmpty
+                              ? lease.tenantNid.trim()
+                              : 'Verified via Rentley',
+                        ),
+                      ),
+                      if (lease.tenantNid.trim().isNotEmpty)
+                        IconButton(
+                          tooltip: 'Copy NID Number',
+                          icon: const Icon(Icons.copy_rounded, size: 17),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            Clipboard.setData(
+                              ClipboardData(text: lease.tenantNid.trim()),
+                            );
+                            ScaffoldMessenger.of(context)
+                              ..clearSnackBars()
+                              ..showSnackBar(
+                                const SnackBar(
+                                  content: Text('Tenant NID number copied.'),
+                                ),
+                              );
+                          },
+                        ),
+                    ],
+                  ),
                   _kvRow(scheme, 'Phone', lease.tenantPhone),
                   _kvRow(scheme, 'Email', lease.tenantEmail),
                 ],
@@ -241,7 +275,7 @@ class OwnerLeaseDetailScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   _signatureTile(
                     scheme,
-                    role: 'Property Owner',
+                    role: 'Owner ($ownerDisplay)',
                     status: 'Signed & Approved • ${_fmtDate(lease.startDate)}',
                   ),
                   const SizedBox(height: 8),

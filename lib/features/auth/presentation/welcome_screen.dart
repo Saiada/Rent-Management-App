@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/routing/app_router.dart';
 import '../../../core/theme/colors.dart';
+import '../../../core/widgets/app_logo.dart';
 import 'auth_widgets.dart';
 
 class WelcomeScreen extends StatelessWidget {
@@ -31,8 +32,7 @@ class WelcomeScreen extends StatelessWidget {
                 child: Stack(
                   children: [
                     const Center(
-                      child: Icon(Icons.apartment_rounded,
-                          color: AppColors.navy, size: 84),
+                      child: AppLogo(size: 88),
                     ),
                     Positioned(
                       top: 14,
