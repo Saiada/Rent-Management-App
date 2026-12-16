@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/constants/validators.dart';
 import '../../../core/models/auth_models.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/widgets/app_logo.dart';
@@ -440,6 +441,74 @@ class _EditProfileNameDialogState extends State<_EditProfileNameDialog> {
               return;
             }
             Navigator.pop(context, name);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+// NEW UPDATE (Phone Number Collection & Edit Dialog)
+Future<String?> showEditPhoneDialog(
+  BuildContext context, {
+  required String initialPhone,
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (_) => _EditPhoneDialog(initialPhone: initialPhone),
+  );
+}
+
+class _EditPhoneDialog extends StatefulWidget {
+  final String initialPhone;
+  const _EditPhoneDialog({required this.initialPhone});
+
+  @override
+  State<_EditPhoneDialog> createState() => _EditPhoneDialogState();
+}
+
+class _EditPhoneDialogState extends State<_EditPhoneDialog> {
+  late final TextEditingController _phoneCtrl =
+      TextEditingController(text: widget.initialPhone);
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit Phone Number'),
+      content: TextField(
+        controller: _phoneCtrl,
+        autofocus: true,
+        keyboardType: TextInputType.phone,
+        decoration: InputDecoration(
+          labelText: 'Phone Number',
+          hintText: 'e.g. 01712345678',
+          prefixIcon: const Icon(Icons.phone_outlined),
+          errorText: _errorText,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
+          onPressed: () {
+            final err = validateBdPhone(_phoneCtrl.text);
+            if (err != null) {
+              setState(() => _errorText = err);
+              return;
+            }
+            Navigator.pop(context, normalizeBdPhone(_phoneCtrl.text));
           },
           child: const Text('Save'),
         ),

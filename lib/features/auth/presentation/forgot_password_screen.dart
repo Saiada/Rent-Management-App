@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/routing/app_router.dart';
 import '../../../core/theme/colors.dart';
 import '../providers/auth_providers.dart';
+import '../providers/firebase_auth_repository.dart';
 import 'auth_widgets.dart';
 
 /// 3 steps: email → code + new password → done.
@@ -23,6 +24,7 @@ class _ForgotPasswordScreenState
   final _newPassword = TextEditingController();
   bool _obscure = true;
   bool _busy = false;
+  bool _sentEmailLink = false;
   int _step = 0; // 0 = email, 1 = code+password, 2 = done
 
   @override
@@ -43,6 +45,29 @@ class _ForgotPasswordScreenState
           .read(authRepositoryProvider)
           .sendPasswordResetCode(email: _email.text.trim());
       if (!mounted) return;
+      if (code == FirebaseAuthRepository.firebaseEmailLinkSentinel) {
+        await showDialog(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Reset link sent'),
+            content: Text(
+              'A password reset link was sent to ${_email.text.trim()}.\n\nOpen the link in your email inbox to choose a new password, then return here to sign in.',
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('OK')),
+            ],
+          ),
+        );
+        if (mounted) {
+          setState(() {
+            _sentEmailLink = true;
+            _step = 2;
+          });
+        }
+        return;
+      }
       // MOCK: show the code. In production it arrives by email only.
       await showDialog(
         context: context,
@@ -57,7 +82,12 @@ class _ForgotPasswordScreenState
           ],
         ),
       );
-      if (mounted) setState(() => _step = 1);
+      if (mounted) {
+        setState(() {
+          _sentEmailLink = false;
+          _step = 1;
+        });
+      }
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -227,20 +257,23 @@ class _ForgotPasswordScreenState
                         color: AppColors.greenAccent, size: 40),
                   ),
                   const SizedBox(height: 16),
-                  const Text('Password updated',
+                  Text(
+                      _sentEmailLink ? 'Reset link sent' : 'Password updated',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.bold,
                           color: AppColors.navy)),
                   const SizedBox(height: 6),
-                  const Text(
-                      'Your password has been reset. Sign in with your new password.',
+                  Text(
+                      _sentEmailLink
+                          ? 'Check ${_email.text.trim()} for the reset link, then sign in with your new password.'
+                          : 'Your password has been reset. Sign in with your new password.',
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
-                      style: TextStyle(
+                      style: const TextStyle(
                           color: AppColors.mutedText, fontSize: 14)),
                   const SizedBox(height: 24),
                   SizedBox(

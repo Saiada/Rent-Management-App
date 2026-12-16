@@ -189,6 +189,69 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                                         color: scheme.onSurfaceVariant,
                                         fontSize: 13),
                                   ),
+                                  // UPDATED SECTION (Phone Number Display & Edit)
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.phone_outlined,
+                                        size: 14,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          user?.phone.isNotEmpty == true
+                                              ? user!.phone
+                                              : 'Add phone number (for lease contact)',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: scheme.onSurfaceVariant,
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Edit Phone',
+                                        visualDensity: VisualDensity.compact,
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        icon: Icon(
+                                          Icons.edit_outlined,
+                                          size: 15,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                        onPressed: () async {
+                                          final updated =
+                                              await showEditPhoneDialog(
+                                            context,
+                                            initialPhone: user?.phone ?? '',
+                                          );
+                                          if (updated == null ||
+                                              !context.mounted) {
+                                            return;
+                                          }
+                                          final err = await ref
+                                              .read(authStateProvider.notifier)
+                                              .updatePhoneNumber(updated);
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                            ..clearSnackBars()
+                                            ..showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  err ??
+                                                      'Phone number updated to $updated.',
+                                                ),
+                                              ),
+                                            );
+                                        },
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),
@@ -209,7 +272,7 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                                 builder: (ctx) => AlertDialog(
                                   title: const Text('Rentley Tenant ID'),
                                   content: Text(
-                                    'Name: ${user?.fullName ?? 'Tenant'}\nEmail: ${user?.email ?? ''}\nNID: ${nid != null ? _maskNid(nid.nidNumber, _showFullNid) : 'Not submitted'}',
+                                    'Name: ${user?.fullName ?? 'Tenant'}\nEmail: ${user?.email ?? ''}\nPhone: ${user?.phone.isNotEmpty == true ? user!.phone : 'Not added'}\nNID: ${nid != null ? _maskNid(nid.nidNumber, _showFullNid) : 'Not submitted'}',
                                   ),
                                   actions: [
                                     TextButton(

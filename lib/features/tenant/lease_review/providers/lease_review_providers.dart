@@ -21,12 +21,15 @@ class NegotiationRequest {
   final int? proposedRent;
   final String requestedMoveInMonth;
   final bool sharePhoneBeforeApproval;
+  // NEW UPDATE (Phone Number Input When Sharing Phone)
+  final String? phoneNumber;
 
   const NegotiationRequest({
     required this.message,
     this.proposedRent,
     this.requestedMoveInMonth = 'Immediate',
     this.sharePhoneBeforeApproval = false,
+    this.phoneNumber,
   });
 }
 

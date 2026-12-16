@@ -24,14 +24,13 @@ class TenantHistoryScreen extends ConsumerStatefulWidget {
 }
 
 class _TenantHistoryScreenState extends ConsumerState<TenantHistoryScreen> {
-  // UPDATED SECTION (Requested Lease Panel)
-  int _tab = 0; // 0 = Agreements, 1 = Payments, 2 = Requested Lease
-
   String _taka(num amount) => '৳${NumberFormat('#,##0').format(amount)}';
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(tenantHistoryProvider);
+    // UPDATED SECTION (Feedback #4 - Sync History Tab with Notifications)
+    final tab = ref.watch(tenantHistoryTabProvider);
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -51,11 +50,15 @@ class _TenantHistoryScreenState extends ConsumerState<TenantHistoryScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
               children: [
-                _TabSwitch(tab: _tab, onChanged: (i) => setState(() => _tab = i)),
+                _TabSwitch(
+                  tab: tab,
+                  onChanged: (i) =>
+                      ref.read(tenantHistoryTabProvider.notifier).state = i,
+                ),
                 const SizedBox(height: 16),
-                if (_tab == 0)
+                if (tab == 0)
                   _AgreementsTab(data: data, taka: _taka)
-                else if (_tab == 1)
+                else if (tab == 1)
                   _PaymentsTab(data: data)
                 else
                   _RequestedLeasesTab(data: data, taka: _taka),

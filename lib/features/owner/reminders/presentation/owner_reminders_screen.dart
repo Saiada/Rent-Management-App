@@ -22,24 +22,27 @@ class _OwnerRemindersScreenState extends ConsumerState<OwnerRemindersScreen> {
   String _filter = 'All';
 
   Future<void> _addReminder() async {
+    final remindersNotifier = ref.read(ownerRemindersProvider.notifier);
+    final notifNotifier = ref.read(inAppNotificationsProvider.notifier);
+    final osNotif = ref.read(notificationServiceProvider);
     final item = await showDialog<OwnerReminderItem>(
       context: context,
       builder: (_) => const _AddReminderDialog(),
     );
-    if (item == null || !mounted) return;
-    ref.read(ownerRemindersProvider.notifier).addReminder(item);
-    await ref.read(notificationServiceProvider).showReminderNotification(
-          id: DateTime.now().millisecondsSinceEpoch % 100000,
-          title: item.title,
-          body: '${item.category} • Scheduled for ${_formatDate(item.date)}',
-        );
-    // NEW UPDATE (Feedback #4 - Save reminder into App Notifications list)
-    ref.read(inAppNotificationsProvider.notifier).addNotification(
-          title: 'Reminder: ${item.title}',
-          body:
-              '${item.category} (${item.propertyLabel}) • ${_formatDate(item.date)} at ${item.timeLabel}',
-          route: AppRoutes.ownerReminders,
-        );
+    if (item == null) return;
+    remindersNotifier.addReminder(item);
+    // NEW UPDATE (Feedback #4 - Save reminder into App Notifications list BEFORE OS alert)
+    notifNotifier.addNotification(
+      title: 'Reminder: ${item.title}',
+      body:
+          '${item.category} (${item.propertyLabel}) • ${_formatDate(item.date)} at ${item.timeLabel}',
+      route: AppRoutes.ownerReminders,
+    );
+    await osNotif.showReminderNotification(
+      id: DateTime.now().millisecondsSinceEpoch % 100000,
+      title: item.title,
+      body: '${item.category} • Scheduled for ${_formatDate(item.date)}',
+    );
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..clearSnackBars()

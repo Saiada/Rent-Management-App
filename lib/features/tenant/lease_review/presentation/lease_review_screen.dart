@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/constants/formatters.dart';
+import '../../../../core/constants/validators.dart';
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/lease_review_models.dart';
 import '../../../../core/models/tenant_history_models.dart';
@@ -28,64 +29,89 @@ class LeaseReviewScreen extends ConsumerWidget {
     return '${clean.substring(0, 4)}•••••••${clean.substring(clean.length - 4)}';
   }
 
-  // UPDATED SECTION (Mini Phase 4.1 - Apply with Verified NID instead of fingerprint)
+  // UPDATED SECTION (Feedback #4 & Phone Number Input When Sharing Phone)
   Future<void> _applyWithVerifiedNid(
       BuildContext context, WidgetRef ref, LeaseReviewData lease) async {
     final user = ref.read(authStateProvider).value?.user;
     final maskedNid = _maskNid(user?.nid?.nidNumber ?? '');
+    final existingPhone = user?.phone ?? '';
     final result = await showDialog<
-        ({String requestedMoveInMonth, bool sharePhoneBeforeApproval})>(
+        ({
+          String requestedMoveInMonth,
+          bool sharePhoneBeforeApproval,
+          String? phoneNumber,
+        })>(
       context: context,
       builder: (_) => _ApplyVerifiedNidDialog(
         landlordName: lease.landlordName,
         maskedNid: maskedNid,
+        initialPhone: existingPhone,
       ),
     );
-    if (result == null || !context.mounted) return;
+    if (result == null) return;
 
-    await ref.read(leaseReviewProvider.notifier).signAsTenant();
+    // Capture providers before async gaps so widget disposal never drops notifications/history.
+    final authNotifier = ref.read(authStateProvider.notifier);
+    final leaseNotifier = ref.read(leaseReviewProvider.notifier);
+    final historyNotifier = ref.read(tenantHistoryProvider.notifier);
+    final notifNotifier = ref.read(inAppNotificationsProvider.notifier);
+    final osNotif = ref.read(notificationServiceProvider);
     final tenantName = user?.fullName ?? 'Tenant';
-    // NEW UPDATE (Requested Lease Panel + Mini Phase 4.1)
-    await ref.read(tenantHistoryProvider.notifier).addRequestedLease(
-          RequestedLeaseItem(
-            id: 'req-${lease.id}',
-            propertyId: lease.id,
-            propertyTitle: lease.propertyTitle,
-            address: lease.zoneLabel,
-            ownerId: 'owner-rafiq',
-            landlordName: lease.landlordName,
-            monthlyRent: lease.agreedMonthlyRent.round(),
-            requestedAtLabel: 'Just now',
-            note:
-                'Applied with Verified NID ($maskedNid) — Move-in: ${result.requestedMoveInMonth}',
-            status: LeaseRequestStatus.pending,
-            requestedMoveInMonth: result.requestedMoveInMonth,
-            sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-            messages: [
-              LeaseNegotiationMessage(
-                senderRole: 'tenant',
-                senderName: tenantName,
-                message:
-                    'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}.',
-                timestampLabel: 'Just now',
-              ),
-            ],
-          ),
-        );
+    final sharedPhone = result.phoneNumber;
 
-    await ref.read(notificationServiceProvider).showReminderNotification(
-          id: 4101,
-          title: 'Application Sent with Verified NID',
-          body:
-              '${lease.propertyTitle} submitted to ${lease.landlordName} for review.',
-        );
-    // NEW UPDATE (Feedback #4 - Save to In-App Notifications)
-    ref.read(inAppNotificationsProvider.notifier).addNotification(
-          title: 'Application Sent with Verified NID',
-          body:
-              '${lease.propertyTitle} submitted to ${lease.landlordName} (Move-in: ${result.requestedMoveInMonth}).',
-          route: AppRoutes.history,
-        );
+    if (result.sharePhoneBeforeApproval &&
+        sharedPhone != null &&
+        sharedPhone.isNotEmpty &&
+        sharedPhone != existingPhone) {
+      await authNotifier.updatePhoneNumber(sharedPhone);
+    }
+
+    await leaseNotifier.signAsTenant();
+    // NEW UPDATE (Requested Lease Panel + Mini Phase 4.1)
+    await historyNotifier.addRequestedLease(
+      RequestedLeaseItem(
+        id: 'req-${lease.id}',
+        propertyId: lease.id,
+        propertyTitle: lease.propertyTitle,
+        address: lease.zoneLabel,
+        ownerId: lease.ownerId,
+        landlordName: lease.landlordName,
+        monthlyRent: lease.agreedMonthlyRent.round(),
+        requestedAtLabel: 'Just now',
+        note:
+            'Applied with Verified NID ($maskedNid) — Move-in: ${result.requestedMoveInMonth}',
+        status: LeaseRequestStatus.pending,
+        requestedMoveInMonth: result.requestedMoveInMonth,
+        sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+        messages: [
+          LeaseNegotiationMessage(
+            senderRole: 'tenant',
+            senderName: tenantName,
+            message: result.sharePhoneBeforeApproval &&
+                    sharedPhone != null &&
+                    sharedPhone.isNotEmpty
+                ? 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}. Phone shared: $sharedPhone'
+                : 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}.',
+            timestampLabel: 'Just now',
+          ),
+        ],
+      ),
+    );
+
+    // NEW UPDATE (Feedback #4 - Save to In-App Notifications BEFORE firing OS notification)
+    notifNotifier.addNotification(
+      title: 'Application Sent with Verified NID',
+      body:
+          '${lease.propertyTitle} submitted to ${lease.landlordName} (Move-in: ${result.requestedMoveInMonth}).',
+      route: AppRoutes.history,
+      historyTab: 2,
+    );
+    await osNotif.showReminderNotification(
+      id: 4101,
+      title: 'Application Sent with Verified NID',
+      body:
+          '${lease.propertyTitle} submitted to ${lease.landlordName} for review.',
+    );
 
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
@@ -100,58 +126,84 @@ class LeaseReviewScreen extends ConsumerWidget {
 
   // UPDATED SECTION (Request Negotiation Input Support)
   // UPDATED SECTION (Mini Phase 2.1 - Requested Move-In Month)
+  // UPDATED SECTION (Feedback #4 & Phone Number Input When Sharing Phone)
   Future<void> _requestNegotiation(
       BuildContext context, WidgetRef ref, LeaseReviewData lease) async {
+    final existingUser = ref.read(authStateProvider).value?.user;
+    final existingPhone = existingUser?.phone ?? '';
     final result = await showDialog<NegotiationRequest>(
       context: context,
-      builder: (_) => _NegotiationDialog(landlordName: lease.landlordName),
+      builder: (_) => _NegotiationDialog(
+        landlordName: lease.landlordName,
+        initialPhone: existingPhone,
+      ),
     );
 
-    if (result == null || !context.mounted) return;
-    await ref.read(leaseReviewProvider.notifier).requestNegotiation(
-          message: result.message,
-          proposedRent: result.proposedRent,
-          requestedMoveInMonth: result.requestedMoveInMonth,
-          sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-        );
-    // NEW UPDATE (Requested Lease Panel)
-    final tenantName =
-        ref.read(authStateProvider).value?.user?.fullName ?? 'Tenant';
+    if (result == null) return;
+    final authNotifier = ref.read(authStateProvider.notifier);
+    final leaseNotifier = ref.read(leaseReviewProvider.notifier);
+    final historyNotifier = ref.read(tenantHistoryProvider.notifier);
+    final notifNotifier = ref.read(inAppNotificationsProvider.notifier);
+    final osNotif = ref.read(notificationServiceProvider);
+    final tenantName = existingUser?.fullName ?? 'Tenant';
     final proposedLabel = result.proposedRent != null
         ? ' (Proposed ${formatBdt(result.proposedRent!)}/mo)'
         : '';
-    await ref.read(tenantHistoryProvider.notifier).addRequestedLease(
-          RequestedLeaseItem(
-            id: 'req-${lease.id}',
-            propertyId: lease.id,
-            propertyTitle: lease.propertyTitle,
-            address: lease.zoneLabel,
-            ownerId: lease.ownerId,
-            landlordName: lease.landlordName,
-            monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
-            requestedAtLabel: 'Just now',
-            note: '${result.message}$proposedLabel',
-            status: LeaseRequestStatus.negotiating,
-            requestedMoveInMonth: result.requestedMoveInMonth,
-            sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-            messages: [
-              LeaseNegotiationMessage(
-                senderRole: 'tenant',
-                senderName: tenantName,
-                message: result.message,
-                proposedRent: result.proposedRent,
-                timestampLabel: 'Just now',
-              ),
-            ],
+    final sharedPhone = result.phoneNumber;
+
+    if (result.sharePhoneBeforeApproval &&
+        sharedPhone != null &&
+        sharedPhone.isNotEmpty &&
+        sharedPhone != existingPhone) {
+      await authNotifier.updatePhoneNumber(sharedPhone);
+    }
+
+    await leaseNotifier.requestNegotiation(
+      message: result.message,
+      proposedRent: result.proposedRent,
+      requestedMoveInMonth: result.requestedMoveInMonth,
+      sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+    );
+    // NEW UPDATE (Requested Lease Panel)
+    await historyNotifier.addRequestedLease(
+      RequestedLeaseItem(
+        id: 'req-${lease.id}',
+        propertyId: lease.id,
+        propertyTitle: lease.propertyTitle,
+        address: lease.zoneLabel,
+        ownerId: lease.ownerId,
+        landlordName: lease.landlordName,
+        monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
+        requestedAtLabel: 'Just now',
+        note: '${result.message}$proposedLabel',
+        status: LeaseRequestStatus.negotiating,
+        requestedMoveInMonth: result.requestedMoveInMonth,
+        sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+        messages: [
+          LeaseNegotiationMessage(
+            senderRole: 'tenant',
+            senderName: tenantName,
+            message: result.message,
+            proposedRent: result.proposedRent,
+            timestampLabel: 'Just now',
           ),
-        );
+        ],
+      ),
+    );
     // NEW UPDATE (Feedback #4 - Save negotiation alert to In-App Notifications)
-    ref.read(inAppNotificationsProvider.notifier).addNotification(
-          title: 'Negotiation Request Sent',
-          body:
-              'Sent negotiation request for ${lease.propertyTitle} to ${lease.landlordName}.',
-          route: AppRoutes.history,
-        );
+    notifNotifier.addNotification(
+      title: 'Negotiation Request Sent',
+      body:
+          'Sent negotiation request for ${lease.propertyTitle} to ${lease.landlordName}.',
+      route: AppRoutes.history,
+      historyTab: 2,
+    );
+    await osNotif.showReminderNotification(
+      id: 4102,
+      title: 'Negotiation Request Sent',
+      body:
+          'Sent negotiation request for ${lease.propertyTitle} to ${lease.landlordName}.',
+    );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -436,10 +488,15 @@ class _NegotiationPendingCard extends StatelessWidget {
 }
 
 // NEW UPDATE (Request Negotiation Input Dialog)
+// UPDATED SECTION (Phone Number Input When Sharing Phone)
 class _NegotiationDialog extends StatefulWidget {
   final String landlordName;
+  final String initialPhone;
 
-  const _NegotiationDialog({required this.landlordName});
+  const _NegotiationDialog({
+    required this.landlordName,
+    this.initialPhone = '',
+  });
 
   @override
   State<_NegotiationDialog> createState() => _NegotiationDialogState();
@@ -448,6 +505,8 @@ class _NegotiationDialog extends StatefulWidget {
 class _NegotiationDialogState extends State<_NegotiationDialog> {
   final _rentCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
+  late final TextEditingController _phoneCtrl =
+      TextEditingController(text: widget.initialPhone);
   // NEW UPDATE (Mini Phase 2.1 - Requested Move-In Month selector)
   static const List<String> _moveInOptions = [
     'Immediate',
@@ -461,11 +520,13 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
   // NEW UPDATE (Mini Phase 4.1 - Safe Phone Sharing opt-in)
   bool _sharePhone = false;
   String? _errorText;
+  String? _phoneError;
 
   @override
   void dispose() {
     _rentCtrl.dispose();
     _noteCtrl.dispose();
+    _phoneCtrl.dispose();
     super.dispose();
   }
 
@@ -529,20 +590,42 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
             ),
             const SizedBox(height: 8),
             // NEW UPDATE (Mini Phase 4.1 - Optional Phone Privacy Toggle)
+            // UPDATED SECTION (Phone Number Input When Sharing Phone)
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
               value: _sharePhone,
-              onChanged: (v) => setState(() => _sharePhone = v ?? false),
+              onChanged: (v) => setState(() {
+                _sharePhone = v ?? false;
+                _phoneError = null;
+              }),
               title: const Text(
                 'Share my phone number before approval (optional)',
                 style: TextStyle(fontSize: 12.5),
               ),
-              subtitle: const Text(
-                'If unchecked, your phone stays hidden until a lease is approved; communicate via negotiation messages.',
-                style: TextStyle(fontSize: 11),
+              subtitle: Text(
+                _sharePhone && widget.initialPhone.isNotEmpty
+                    ? 'Saved phone: ${widget.initialPhone} (editable below)'
+                    : 'If unchecked, your phone stays hidden until a lease is approved; communicate via negotiation messages.',
+                style: const TextStyle(fontSize: 11),
               ),
             ),
+            if (_sharePhone) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: 'Your Phone Number',
+                  hintText: 'e.g. 01712345678',
+                  prefixIcon: const Icon(Icons.phone_outlined),
+                  errorText: _phoneError,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -555,10 +638,19 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
           style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
           onPressed: () {
             final msg = _noteCtrl.text.trim();
+            String? nextNoteError;
+            String? nextPhoneError;
             if (msg.isEmpty) {
-              setState(
-                () => _errorText = 'Please type your desired changes.',
-              );
+              nextNoteError = 'Please type your desired changes.';
+            }
+            if (_sharePhone) {
+              nextPhoneError = validateBdPhone(_phoneCtrl.text);
+            }
+            if (nextNoteError != null || nextPhoneError != null) {
+              setState(() {
+                _errorText = nextNoteError;
+                _phoneError = nextPhoneError;
+              });
               return;
             }
             final parsedRent = int.tryParse(_rentCtrl.text.trim());
@@ -569,6 +661,7 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
                 proposedRent: parsedRent,
                 requestedMoveInMonth: _selectedMoveIn,
                 sharePhoneBeforeApproval: _sharePhone,
+                phoneNumber: _sharePhone ? normalizeBdPhone(_phoneCtrl.text) : null,
               ),
             );
           },
@@ -1201,13 +1294,16 @@ class _SignSection extends StatelessWidget {
 }
 
 // NEW UPDATE (Mini Phase 4.1 - Apply with Verified NID Confirmation Dialog)
+// UPDATED SECTION (Phone Number Input When Sharing Phone)
 class _ApplyVerifiedNidDialog extends StatefulWidget {
   final String landlordName;
   final String maskedNid;
+  final String initialPhone;
 
   const _ApplyVerifiedNidDialog({
     required this.landlordName,
     required this.maskedNid,
+    this.initialPhone = '',
   });
 
   @override
@@ -1224,8 +1320,17 @@ class _ApplyVerifiedNidDialogState extends State<_ApplyVerifiedNidDialog> {
     'April 2027',
     'May 2027',
   ];
+  late final TextEditingController _phoneCtrl =
+      TextEditingController(text: widget.initialPhone);
   String _selectedMoveIn = 'Immediate';
   bool _sharePhone = false;
+  String? _phoneError;
+
+  @override
+  void dispose() {
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1262,12 +1367,37 @@ class _ApplyVerifiedNidDialogState extends State<_ApplyVerifiedNidDialog> {
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
               value: _sharePhone,
-              onChanged: (v) => setState(() => _sharePhone = v ?? false),
+              onChanged: (v) => setState(() {
+                _sharePhone = v ?? false;
+                _phoneError = null;
+              }),
               title: const Text(
                 'Share my phone number before approval (optional)',
                 style: TextStyle(fontSize: 12.5),
               ),
+              subtitle: _sharePhone && widget.initialPhone.isNotEmpty
+                  ? Text(
+                      'Saved phone: ${widget.initialPhone} (editable below)',
+                      style: const TextStyle(fontSize: 11),
+                    )
+                  : null,
             ),
+            if (_sharePhone) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: 'Your Phone Number',
+                  hintText: 'e.g. 01712345678',
+                  prefixIcon: const Icon(Icons.phone_outlined),
+                  errorText: _phoneError,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -1278,13 +1408,24 @@ class _ApplyVerifiedNidDialogState extends State<_ApplyVerifiedNidDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
-          onPressed: () => Navigator.pop(
-            context,
-            (
-              requestedMoveInMonth: _selectedMoveIn,
-              sharePhoneBeforeApproval: _sharePhone,
-            ),
-          ),
+          onPressed: () {
+            if (_sharePhone) {
+              final err = validateBdPhone(_phoneCtrl.text);
+              if (err != null) {
+                setState(() => _phoneError = err);
+                return;
+              }
+            }
+            Navigator.pop(
+              context,
+              (
+                requestedMoveInMonth: _selectedMoveIn,
+                sharePhoneBeforeApproval: _sharePhone,
+                phoneNumber:
+                    _sharePhone ? normalizeBdPhone(_phoneCtrl.text) : null,
+              ),
+            );
+          },
           child: const Text('Submit Application'),
         ),
       ],

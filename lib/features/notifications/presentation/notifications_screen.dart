@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/routing/app_router.dart';
 import '../../../core/widgets/empty_view.dart';
 import '../../owner/leases/providers/owner_leases_providers.dart';
+import '../../tenant/history/providers/tenant_history_providers.dart';
 import '../providers/notifications_providers.dart';
 
 // UPDATED SECTION (Feedback #4 - Live In-App Notifications Synced with Local Notifications)
@@ -37,6 +38,9 @@ class NotificationsScreen extends ConsumerWidget {
                       if (item.route == AppRoutes.ownerLeases) {
                         ref.read(ownerLeasesTabProvider.notifier).state =
                             item.leasesTab;
+                      } else if (item.route == AppRoutes.history) {
+                        ref.read(tenantHistoryTabProvider.notifier).state =
+                            item.historyTab;
                       }
                       context.go(item.route);
                     },

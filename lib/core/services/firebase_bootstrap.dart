@@ -1,26 +1,39 @@
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../firebase_options.dart';
+import 'runtime_env.dart';
 
-bool _firebaseInitialized = false;
+// NEW UPDATE (Mini Phase 3.1 - Safe Firebase Initialization with Test/Offline Fallback)
+class FirebaseBootstrap {
+  static bool _initialized = false;
+  static String? _lastError;
 
-bool get isFirebaseInitialized => _firebaseInitialized;
+  static bool get isReady => _initialized;
+  static String? get lastError => _lastError;
 
-/// Initializes Firebase for supported platforms (Android).
-/// In widget tests or unsupported platforms (e.g. Web before Web app config),
-/// safely leaves [_firebaseInitialized] as `false` so local/mock fallbacks work.
-Future<bool> initializeFirebaseSafely() async {
-  if (_firebaseInitialized) return true;
-  try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    _firebaseInitialized = true;
-  } catch (_) {
-    _firebaseInitialized = false;
+  /// Initializes Firebase once on live targets.
+  /// Returns `true` if Firebase is active, `false` in `flutter test` or if initialization fails.
+  static Future<bool> initialize() async {
+    if (isFlutterTest) {
+      _initialized = false;
+      return false;
+    }
+    if (Firebase.apps.isNotEmpty) {
+      _initialized = true;
+      _lastError = null;
+      return true;
+    }
+    try {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+      _initialized = true;
+      _lastError = null;
+      return true;
+    } catch (e) {
+      _initialized = false;
+      _lastError = e.toString();
+      return false;
+    }
   }
-  return _firebaseInitialized;
 }
-
-final firebaseReadyProvider = Provider<bool>((ref) => _firebaseInitialized);

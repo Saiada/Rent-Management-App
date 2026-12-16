@@ -16,42 +16,54 @@ final historyTenantIdProvider = Provider<String>((ref) {
   return user?.id ?? 'tenant-demo-001';
 });
 
+// NEW UPDATE (Feedback #4 - Open Tenant History directly on Requested Lease tab from notifications)
+final tenantHistoryTabProvider = StateProvider<int>((ref) => 0);
+
+// NEW UPDATE (Feedback #4 - Session store surviving AsyncNotifier rebuilds)
+class TenantHistorySessionStore {
+  final Map<String, List<RequestedLeaseItem>> addedByTenant = {};
+  final Map<String, Set<String>> cancelledByTenant = {};
+  final Map<String, bool> vacateNoticeByTenant = {};
+  final Map<String, Set<String>> acceptedCounterByTenant = {};
+  final Map<String, Map<String, List<LeaseNegotiationMessage>>>
+      extraMessagesByTenant = {};
+  final Map<String, Map<String, bool>> sharePhoneOverrideByTenant = {};
+}
+
+final tenantHistorySessionStoreProvider = Provider<TenantHistorySessionStore>(
+  (ref) => TenantHistorySessionStore(),
+);
+
 final tenantHistoryProvider =
     AsyncNotifierProvider<TenantHistoryNotifier, TenantHistoryData>(
   TenantHistoryNotifier.new,
 );
 
 class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
-  // NEW UPDATE (Requested Lease Panel)
-  final Map<String, List<RequestedLeaseItem>> _addedByTenant = {};
-  final Map<String, Set<String>> _cancelledByTenant = {};
-  // NEW UPDATE (Mini Phase 2.1 - Vacate Notice & Counter-Offer acceptance)
-  final Map<String, bool> _vacateNoticeByTenant = {};
-  final Map<String, Set<String>> _acceptedCounterByTenant = {};
-  // NEW UPDATE (Mini Phase 4.1 - Negotiation Reply Thread & Phone Opt-In)
-  final Map<String, Map<String, List<LeaseNegotiationMessage>>>
-      _extraMessagesByTenant = {};
-  final Map<String, Map<String, bool>> _sharePhoneOverrideByTenant = {};
+  TenantHistorySessionStore get _session =>
+      ref.read(tenantHistorySessionStoreProvider);
 
   TenantHistoryData _applySessionChanges(
     String tenantId,
     TenantHistoryData base,
   ) {
-    final added = _addedByTenant[tenantId] ?? const [];
+    final added = _session.addedByTenant[tenantId] ?? const [];
     final addedIds = added.map((e) => e.id).toSet();
-    final cancelled = _cancelledByTenant[tenantId] ?? const <String>{};
+    final cancelled = _session.cancelledByTenant[tenantId] ?? const <String>{};
     final acceptedCounter =
-        _acceptedCounterByTenant[tenantId] ?? const <String>{};
-    final extraMsgs = _extraMessagesByTenant[tenantId] ?? const {};
-    final phoneOverrides = _sharePhoneOverrideByTenant[tenantId] ?? const {};
+        _session.acceptedCounterByTenant[tenantId] ?? const <String>{};
+    final extraMsgs = _session.extraMessagesByTenant[tenantId] ?? const {};
+    final phoneOverrides =
+        _session.sharePhoneOverrideByTenant[tenantId] ?? const {};
     final vacateSubmitted =
-        _vacateNoticeByTenant[tenantId] ?? base.vacateNoticeSubmitted;
+        _session.vacateNoticeByTenant[tenantId] ?? base.vacateNoticeSubmitted;
     final combined = [
       ...added,
       ...base.requestedLeases.where((e) => !addedIds.contains(e.id)),
     ];
     final updated = combined.map((item) {
-      final appendedMsgs = extraMsgs[item.id] ?? const <LeaseNegotiationMessage>[];
+      final appendedMsgs =
+          extraMsgs[item.id] ?? const <LeaseNegotiationMessage>[];
       final mergedMsgs = appendedMsgs.isEmpty
           ? item.messages
           : [...item.messages, ...appendedMsgs];
@@ -91,6 +103,7 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   @override
   Future<TenantHistoryData> build() async {
     final tenantId = ref.watch(historyTenantIdProvider);
+    ref.watch(tenantHistorySessionStoreProvider);
     final repo = ref.watch(tenantHistoryRepositoryProvider);
     final data = await repo.getHistory(tenantId);
     return _applySessionChanges(tenantId, data);
@@ -110,7 +123,7 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   Future<void> addRequestedLease(RequestedLeaseItem item) async {
     final tenantId = ref.read(historyTenantIdProvider);
     final current = state.valueOrNull ?? await future;
-    final list = _addedByTenant.putIfAbsent(tenantId, () => []);
+    final list = _session.addedByTenant.putIfAbsent(tenantId, () => []);
     list.removeWhere((e) => e.id == item.id);
     list.insert(0, item);
     state = AsyncData(_applySessionChanges(tenantId, current));
@@ -120,7 +133,9 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   Future<void> cancelRequestedLease(String requestId) async {
     final tenantId = ref.read(historyTenantIdProvider);
     final current = state.valueOrNull ?? await future;
-    _cancelledByTenant.putIfAbsent(tenantId, () => <String>{}).add(requestId);
+    _session.cancelledByTenant
+        .putIfAbsent(tenantId, () => <String>{})
+        .add(requestId);
     state = AsyncData(_applySessionChanges(tenantId, current));
   }
 
@@ -128,7 +143,7 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   Future<void> submitVacateNotice() async {
     final tenantId = ref.read(historyTenantIdProvider);
     final current = state.valueOrNull ?? await future;
-    _vacateNoticeByTenant[tenantId] = true;
+    _session.vacateNoticeByTenant[tenantId] = true;
     state = AsyncData(_applySessionChanges(tenantId, current));
   }
 
@@ -141,7 +156,7 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     if (current.activeLease != null && !current.vacateNoticeSubmitted) {
       return 'One Active Lease Rule: Please submit your 2-month Notice to Vacate on your current active lease (${current.activeLease!.title}) before accepting a new lease counter-offer.';
     }
-    _acceptedCounterByTenant
+    _session.acceptedCounterByTenant
         .putIfAbsent(tenantId, () => <String>{})
         .add(requestId);
     state = AsyncData(_applySessionChanges(tenantId, current));
@@ -159,7 +174,7 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final tenantId = user?.id ?? 'tenant-demo-001';
     final tenantName = user?.fullName ?? 'Tenant';
     final current = state.valueOrNull ?? await future;
-    final msgMap = _extraMessagesByTenant.putIfAbsent(tenantId, () => {});
+    final msgMap = _session.extraMessagesByTenant.putIfAbsent(tenantId, () => {});
     msgMap.putIfAbsent(requestId, () => []).add(
           LeaseNegotiationMessage(
             senderRole: 'tenant',
@@ -170,8 +185,8 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
           ),
         );
     if (sharePhone != null) {
-      _sharePhoneOverrideByTenant.putIfAbsent(tenantId, () => {})[requestId] =
-          sharePhone;
+      _session.sharePhoneOverrideByTenant
+          .putIfAbsent(tenantId, () => {})[requestId] = sharePhone;
     }
     state = AsyncData(_applySessionChanges(tenantId, current));
   }

@@ -11,6 +11,7 @@ import '../../../../core/widgets/app_logo.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
 import '../../../auth/providers/auth_providers.dart';
+import '../../../notifications/providers/notifications_providers.dart';
 import '../providers/dashboard_providers.dart';
 
 class TenantDashboardScreen extends ConsumerStatefulWidget {
@@ -32,6 +33,7 @@ class _TenantDashboardScreenState extends ConsumerState<TenantDashboardScreen> {
     final state = ref.watch(tenantDashboardProvider);
     // UPDATED SECTION (Dark Mode Support & Auth User Binding)
     final authUser = ref.watch(authStateProvider).value?.user;
+    final notifCount = ref.watch(inAppNotificationsProvider).length;
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -49,10 +51,12 @@ class _TenantDashboardScreenState extends ConsumerState<TenantDashboardScreen> {
         ),
         actions: [
           // UPDATED SECTION (Working Notifications & Profile Avatar Buttons)
+          // UPDATED SECTION (Feedback #4 - Live Notification Badge Count)
           IconButton(
             tooltip: 'Notifications',
             icon: Badge(
-              smallSize: 8,
+              isLabelVisible: notifCount > 0,
+              label: Text('$notifCount'),
               child: Icon(Icons.notifications_outlined,
                   color: scheme.onSurface),
             ),

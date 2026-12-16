@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/constants/validators.dart';
 import '../../../core/models/auth_models.dart';
 
 abstract class AuthRepository {
@@ -16,6 +17,7 @@ abstract class AuthRepository {
     required String email,
     required String password,
     required AccountType accountType,
+    String phone = '',
   });
   Future<AppUser> signInWithGoogle({
     required String email,
@@ -32,6 +34,8 @@ abstract class AuthRepository {
   Future<AppUser> saveNidInfo({required NidInfo nid});
   // NEW UPDATE (Feedback #1 - Editable Profile Name synced across UI)
   Future<AppUser> updateProfileName({required String fullName});
+  // NEW UPDATE (Phone Number Collection & Persistence)
+  Future<AppUser> updatePhoneNumber({required String phone});
   Future<AppUser> switchActiveRole({required AccountType role});
   Future<void> clearProfileData();
   Future<void> signOut();
@@ -40,10 +44,13 @@ abstract class AuthRepository {
 class MockAuthRepository implements AuthRepository {
   static const _kEmail = 'auth_email';
   static const _kName = 'auth_name';
+  static const _kPhone = 'auth_phone';
   static const _kType = 'auth_account_type';
   static const _kRoles = 'auth_roles';
   static const _kProfileDone = 'auth_profile_setup_complete';
   static const _kNid = 'auth_nid_json';
+  // NEW UPDATE (Preserve Registered Account Profile Across Sign Out / Sign In)
+  static const _kAccountsByEmail = 'auth_accounts_by_email_v1';
 
   final _resetCodes = <String, String>{};
 
@@ -59,10 +66,36 @@ class MockAuthRepository implements AuthRepository {
     }
   }
 
+  Future<void> _saveToDirectory(SharedPreferences prefs, AppUser user) async {
+    final emailKey = user.email.trim().toLowerCase();
+    if (emailKey.isEmpty) return;
+    final raw = prefs.getString(_kAccountsByEmail);
+    final map = raw == null || raw.isEmpty
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.from(jsonDecode(raw) as Map<String, dynamic>);
+    map[emailKey] = user.toJson();
+    await prefs.setString(_kAccountsByEmail, jsonEncode(map));
+  }
+
+  Future<AppUser?> _loadFromDirectory(String email) async {
+    final emailKey = email.trim().toLowerCase();
+    if (emailKey.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kAccountsByEmail);
+    if (raw == null || raw.isEmpty) return null;
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    final entry = map[emailKey];
+    if (entry is Map<String, dynamic>) {
+      return AppUser.fromJson(entry);
+    }
+    return null;
+  }
+
   Future<void> _persist(AppUser user) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kEmail, user.email);
     await prefs.setString(_kName, user.fullName);
+    await prefs.setString(_kPhone, user.phone);
     await prefs.setString(_kType, user.accountType.name);
     await prefs.setStringList(
       _kRoles,
@@ -70,6 +103,7 @@ class MockAuthRepository implements AuthRepository {
     );
     await prefs.setBool(_kProfileDone, user.profileSetupComplete);
     await prefs.setString(_kNid, jsonEncode(user.nid?.toJson() ?? const {}));
+    await _saveToDirectory(prefs, user);
   }
 
   @override
@@ -92,6 +126,7 @@ class MockAuthRepository implements AuthRepository {
       email: email,
       accountType: activeRole,
       roles: roles,
+      phone: prefs.getString(_kPhone) ?? '',
       profileSetupComplete: prefs.getBool(_kProfileDone) ?? false,
       nid: (nidJson == null || nidJson == '{}')
           ? null
@@ -106,13 +141,20 @@ class MockAuthRepository implements AuthRepository {
     AccountType? accountType,
   }) async {
     await Future.delayed(const Duration(milliseconds: 600));
-    _validateEmail(email.trim());
+    final trimmed = email.trim();
+    _validateEmail(trimmed);
     if (password.isEmpty) throw Exception('Enter your password.');
 
     final existingUser = await getPersistedUser();
-    if (existingUser != null && existingUser.email == email.trim()) {
-      final updated = existingUser.copyWith(
-        accountType: accountType ?? existingUser.accountType,
+    final savedUser =
+        (existingUser != null &&
+                existingUser.email.trim().toLowerCase() == trimmed.toLowerCase())
+            ? existingUser
+            : await _loadFromDirectory(trimmed);
+
+    if (savedUser != null) {
+      final updated = savedUser.copyWith(
+        accountType: accountType ?? savedUser.accountType,
         profileSetupComplete: true,
       );
       await _persist(updated);
@@ -121,9 +163,9 @@ class MockAuthRepository implements AuthRepository {
 
     final role = accountType ?? AccountType.tenant;
     final user = AppUser(
-      id: email.trim(),
-      fullName: email.trim().split('@').first,
-      email: email.trim(),
+      id: trimmed,
+      fullName: trimmed.split('@').first,
+      email: trimmed,
       accountType: role,
       roles: [role],
       profileSetupComplete: true,
@@ -138,11 +180,18 @@ class MockAuthRepository implements AuthRepository {
     required String email,
     required String password,
     required AccountType accountType,
+    String phone = '',
   }) async {
     await Future.delayed(const Duration(milliseconds: 700));
     if (fullName.trim().isEmpty) throw Exception('Enter your full name.');
     _validateEmail(email.trim());
     _validatePassword(password);
+    var normalizedPhone = '';
+    if (phone.trim().isNotEmpty) {
+      final phoneError = validateBdPhone(phone);
+      if (phoneError != null) throw Exception(phoneError);
+      normalizedPhone = normalizeBdPhone(phone);
+    }
 
     final user = AppUser(
       id: email.trim(),
@@ -150,6 +199,7 @@ class MockAuthRepository implements AuthRepository {
       email: email.trim(),
       accountType: accountType,
       roles: [accountType],
+      phone: normalizedPhone,
       profileSetupComplete: false,
     );
     await _persist(user);
@@ -169,9 +219,14 @@ class MockAuthRepository implements AuthRepository {
     final role = accountType ?? AccountType.tenant;
 
     if (isSignIn) {
-      if (existingUser != null && existingUser.email == email) {
-        final updated = existingUser.copyWith(
-          accountType: accountType ?? existingUser.accountType,
+      final savedUser = (existingUser != null &&
+              existingUser.email.trim().toLowerCase() ==
+                  email.trim().toLowerCase())
+          ? existingUser
+          : await _loadFromDirectory(email);
+      if (savedUser != null) {
+        final updated = savedUser.copyWith(
+          accountType: accountType ?? savedUser.accountType,
           profileSetupComplete: true,
         );
         await _persist(updated);
@@ -270,6 +325,19 @@ class MockAuthRepository implements AuthRepository {
     return updated;
   }
 
+  // NEW UPDATE (Phone Number Collection & Persistence)
+  @override
+  Future<AppUser> updatePhoneNumber({required String phone}) async {
+    final err = validateBdPhone(phone);
+    if (err != null) throw Exception(err);
+    final normalized = normalizeBdPhone(phone);
+    final current = await getPersistedUser();
+    if (current == null) throw Exception('No signed-in user.');
+    final updated = current.copyWith(phone: normalized);
+    await _persist(updated);
+    return updated;
+  }
+
   @override
   Future<AppUser> switchActiveRole({required AccountType role}) async {
     final current = await getPersistedUser();
@@ -291,6 +359,7 @@ class MockAuthRepository implements AuthRepository {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kEmail);
     await prefs.remove(_kName);
+    await prefs.remove(_kPhone);
     await prefs.remove(_kType);
     await prefs.remove(_kRoles);
     await prefs.remove(_kProfileDone);

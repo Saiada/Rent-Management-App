@@ -629,19 +629,24 @@ void main() {
     );
     expect(find.textContaining('SENT TO LANDLORD'), findsOneWidget);
 
-    // Go back to Browse then History -> Requested Lease shows BOTH requests and allows cancelling
+    // Go back to Browse -> Home -> Notifications -> tap notification -> opens History on Requested Lease directly
     await tapButton(tester, find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
     await tapButton(
       tester,
       find.descendant(
         of: find.byType(NavigationBar),
-        matching: find.text('History'),
+        matching: find.text('Home'),
       ),
     );
     await tester.pumpAndSettle(const Duration(seconds: 2));
-    await tapButton(tester, find.text('Requested Lease'));
+    await tapButton(tester, find.byTooltip('Notifications'));
     await tester.pumpAndSettle();
+    expect(find.text('Application Sent with Verified NID'), findsOneWidget);
+    expect(find.text('Negotiation Request Sent'), findsOneWidget);
+
+    await tapButton(tester, find.text('Application Sent with Verified NID'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
 
     expect(find.textContaining('Greenwood Heights'), findsAtLeastNWidgets(1));
     expect(
@@ -659,5 +664,87 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Cancelled'), findsOneWidget);
+  });
+
+  testWidgets(
+      '8. Tenant Phone Sharing on Lease Apply prompts for missing phone, validates, and saves to Profile',
+      (WidgetTester tester) async {
+    usePhoneViewport(tester);
+    await tester.pumpWidget(const ProviderScope(child: RentleyApp()));
+    await tester.pumpAndSettle();
+
+    await tapButton(tester, find.text('I already have an account'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'name@example.com'),
+      'phone.tenant@rentley.app',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Enter your password'),
+      'Pass1234',
+    );
+    await tapButton(tester, find.widgetWithText(FilledButton, 'Sign In'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    await tapButton(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Browse'),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    await tapButton(tester, find.text('View Property & Apply').first);
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    await tapButton(tester, find.text('Apply with Verified NID'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    await tester.scrollUntilVisible(
+      find.widgetWithText(FilledButton, 'Apply with Verified NID'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(
+      tester,
+      find.widgetWithText(FilledButton, 'Apply with Verified NID'),
+    );
+    await tester.pumpAndSettle();
+
+    // Ticking Share my phone number reveals the required phone input field
+    await tapButton(
+      tester,
+      find.text('Share my phone number before approval (optional)'),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(TextField, 'Your Phone Number'),
+      findsOneWidget,
+    );
+
+    // Submitting with empty phone blocks and shows validation error
+    await tapButton(tester, find.text('Submit Application'));
+    await tester.pumpAndSettle();
+    expect(find.text('Phone number is required.'), findsOneWidget);
+
+    // Entering valid BD phone submits cleanly and persists to Profile
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Your Phone Number'),
+      '01712345678',
+    );
+    await tapButton(tester, find.text('Submit Application'));
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+
+    await tapButton(tester, find.byIcon(Icons.arrow_back));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tapButton(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Profile'),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    expect(find.text('01712345678'), findsOneWidget);
   });
 }

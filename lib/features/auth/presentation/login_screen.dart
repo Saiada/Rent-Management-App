@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/models/auth_models.dart';
 import '../../../core/routing/app_router.dart';
+import '../../../core/services/firebase_bootstrap.dart';
 import '../../../core/theme/colors.dart';
 import '../providers/auth_providers.dart';
 import 'auth_widgets.dart';
@@ -42,6 +43,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _google() async {
+    // UPDATED SECTION (Mini Phase 3.1 - Native Google Sign-In when Firebase is active; mock picker in tests)
+    if (FirebaseBootstrap.isReady) {
+      final error = await ref.read(authStateProvider.notifier).signInWithGoogle(
+            email: '',
+            fullName: '',
+            isSignIn: true,
+            accountType: _accountType,
+          );
+      if (!mounted || error == null) return;
+      _snack(error);
+      return;
+    }
     final account = await showGoogleAccountPicker(context);
     if (account == null || !mounted) return;
     final error = await ref.read(authStateProvider.notifier).signInWithGoogle(

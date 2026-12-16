@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/routing/app_router.dart';
+import 'core/services/firebase_bootstrap.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'core/widgets/loading_view.dart';
@@ -9,7 +10,8 @@ import 'features/auth/providers/auth_providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // TODO(Phase 3 - Member 3): Initialize Firebase here using DefaultFirebaseOptions.currentPlatform
+  // UPDATED SECTION (Mini Phase 3.1 - Initialize Firebase safely with DefaultFirebaseOptions)
+  await FirebaseBootstrap.initialize();
   runApp(const ProviderScope(child: RentleyApp()));
 }
 

@@ -1,5 +1,19 @@
 final _emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 final _bdNidRegex = RegExp(r'^(?:\d{10}|\d{13}|\d{17})$');
+final _bdPhoneRegex = RegExp(r'^(?:\+?880|0)1[3-9]\d{8}$');
+
+// NEW UPDATE (Phone Number Support - Bangladesh Mobile Normalization & Validation)
+String normalizeBdPhone(String raw) =>
+    raw.trim().replaceAll(RegExp(r'[\s\-()]'), '');
+
+String? validateBdPhone(String? value) {
+  final v = normalizeBdPhone(value ?? '');
+  if (v.isEmpty) return 'Phone number is required.';
+  if (!_bdPhoneRegex.hasMatch(v)) {
+    return 'Enter a valid Bangladesh phone number (e.g. 017XXXXXXXX).';
+  }
+  return null;
+}
 
 String? validateEmail(String? value) {
   final v = value?.trim() ?? '';
