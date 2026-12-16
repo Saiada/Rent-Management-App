@@ -3,17 +3,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/tenant_history_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
 import 'tenant_history_repository.dart';
 
-// When Firebase is ready: swap the mock here. ONLY change needed.
+// UPDATED SECTION (Mini Phase 3.3 - Live Firestore Tenant History when Firebase is active)
 final tenantHistoryRepositoryProvider = Provider<TenantHistoryRepository>(
-  (ref) => MockTenantHistoryRepository(),
+  (ref) {
+    if (!isFlutterTest && FirebaseBootstrap.isReady) {
+      return FirebaseTenantHistoryRepository();
+    }
+    return MockTenantHistoryRepository();
+  },
 );
 
-final historyTenantIdProvider = Provider<String>((ref) {
+final _historyScopeProvider = Provider<({String id, String email})>((ref) {
   final user = ref.watch(authStateProvider).value?.user;
-  return user?.id ?? 'tenant-demo-001';
+  return (id: user?.id ?? 'tenant-demo-001', email: user?.email ?? '');
+});
+
+final historyTenantIdProvider = Provider<String>((ref) {
+  return ref.watch(_historyScopeProvider).id;
 });
 
 // NEW UPDATE (Feedback #4 - Open Tenant History directly on Requested Lease tab from notifications)
@@ -102,27 +113,48 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
 
   @override
   Future<TenantHistoryData> build() async {
-    final tenantId = ref.watch(historyTenantIdProvider);
+    final scope = ref.watch(_historyScopeProvider);
     ref.watch(tenantHistorySessionStoreProvider);
     final repo = ref.watch(tenantHistoryRepositoryProvider);
-    final data = await repo.getHistory(tenantId);
-    return _applySessionChanges(tenantId, data);
+    final data = await repo.getHistory(scope.id, email: scope.email);
+    return _applySessionChanges(scope.id, data);
   }
 
   Future<void> refresh() async {
     state = const AsyncLoading();
-    final tenantId = ref.read(historyTenantIdProvider);
+    final scope = ref.read(_historyScopeProvider);
     state = await AsyncValue.guard(() async {
-      final data =
-          await ref.read(tenantHistoryRepositoryProvider).getHistory(tenantId);
-      return _applySessionChanges(tenantId, data);
+      final data = await ref
+          .read(tenantHistoryRepositoryProvider)
+          .getHistory(scope.id, email: scope.email);
+      return _applySessionChanges(scope.id, data);
     });
   }
 
   // NEW UPDATE (Requested Lease Panel — Multi-Apply Support)
   Future<void> addRequestedLease(RequestedLeaseItem item) async {
-    final tenantId = ref.read(historyTenantIdProvider);
+    final user = ref.read(authStateProvider).value?.user;
+    final tenantId = user?.id ?? 'tenant-demo-001';
+    final repo = ref.read(tenantHistoryRepositoryProvider);
     final current = state.valueOrNull ?? await future;
+    final active = current.activeLease;
+    final endLabel = active == null
+        ? null
+        : '${active.leaseEnd.day}/${active.leaseEnd.month}/${active.leaseEnd.year}';
+
+    await repo.submitApplication(
+      item: item,
+      tenantId: tenantId,
+      tenantName: user?.fullName ?? 'Tenant',
+      tenantEmail: user?.email ?? '',
+      tenantPhone: user?.phone ?? '',
+      tenantNid: user?.nid?.nidNumber ?? '',
+      tenantRating: user?.avgRating ?? 4.8,
+      hasCurrentActiveLease: active != null,
+      currentLeaseEndLabel: endLabel,
+      vacateNoticeSubmitted: current.vacateNoticeSubmitted,
+    );
+
     final list = _session.addedByTenant.putIfAbsent(tenantId, () => []);
     list.removeWhere((e) => e.id == item.id);
     list.insert(0, item);
@@ -132,7 +164,9 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   // NEW UPDATE (Requested Lease Panel — Cancel Lease Request)
   Future<void> cancelRequestedLease(String requestId) async {
     final tenantId = ref.read(historyTenantIdProvider);
+    final repo = ref.read(tenantHistoryRepositoryProvider);
     final current = state.valueOrNull ?? await future;
+    await repo.cancelApplication(requestId: requestId, tenantId: tenantId);
     _session.cancelledByTenant
         .putIfAbsent(tenantId, () => <String>{})
         .add(requestId);
@@ -142,7 +176,9 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   // NEW UPDATE (Mini Phase 2.1 — Submit 2-Month Vacate Notice)
   Future<void> submitVacateNotice() async {
     final tenantId = ref.read(historyTenantIdProvider);
+    final repo = ref.read(tenantHistoryRepositoryProvider);
     final current = state.valueOrNull ?? await future;
+    await repo.submitVacateNotice(tenantId);
     _session.vacateNoticeByTenant[tenantId] = true;
     state = AsyncData(_applySessionChanges(tenantId, current));
   }
@@ -151,11 +187,22 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   /// Returns null if accepted, or a human-readable block reason when the
   /// One Active Lease Rule prevents accepting without a vacate notice.
   Future<String?> acceptCounterOffer(String requestId) async {
-    final tenantId = ref.read(historyTenantIdProvider);
+    final user = ref.read(authStateProvider).value?.user;
+    final tenantId = user?.id ?? 'tenant-demo-001';
+    final repo = ref.read(tenantHistoryRepositoryProvider);
     final current = state.valueOrNull ?? await future;
     if (current.activeLease != null && !current.vacateNoticeSubmitted) {
       return 'One Active Lease Rule: Please submit your 2-month Notice to Vacate on your current active lease (${current.activeLease!.title}) before accepting a new lease counter-offer.';
     }
+    final err = await repo.acceptCounterOffer(
+      requestId: requestId,
+      tenantId: tenantId,
+      tenantName: user?.fullName ?? 'Tenant',
+      tenantEmail: user?.email ?? '',
+      tenantPhone: user?.phone ?? '',
+      tenantNid: user?.nid?.nidNumber ?? '',
+    );
+    if (err != null) return err;
     _session.acceptedCounterByTenant
         .putIfAbsent(tenantId, () => <String>{})
         .add(requestId);
@@ -173,17 +220,25 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final user = ref.read(authStateProvider).value?.user;
     final tenantId = user?.id ?? 'tenant-demo-001';
     final tenantName = user?.fullName ?? 'Tenant';
+    final repo = ref.read(tenantHistoryRepositoryProvider);
     final current = state.valueOrNull ?? await future;
-    final msgMap = _session.extraMessagesByTenant.putIfAbsent(tenantId, () => {});
-    msgMap.putIfAbsent(requestId, () => []).add(
-          LeaseNegotiationMessage(
-            senderRole: 'tenant',
-            senderName: tenantName,
-            message: message,
-            proposedRent: proposedRent,
-            timestampLabel: 'Just now',
-          ),
-        );
+    final msg = LeaseNegotiationMessage(
+      senderRole: 'tenant',
+      senderName: tenantName,
+      message: message,
+      proposedRent: proposedRent,
+      timestampLabel: 'Just now',
+    );
+    await repo.replyToApplication(
+      requestId: requestId,
+      tenantId: tenantId,
+      message: msg,
+      proposedRent: proposedRent,
+      sharePhoneBeforeApproval: sharePhone,
+    );
+    final msgMap =
+        _session.extraMessagesByTenant.putIfAbsent(tenantId, () => {});
+    msgMap.putIfAbsent(requestId, () => []).add(msg);
     if (sharePhone != null) {
       _session.sharePhoneOverrideByTenant
           .putIfAbsent(tenantId, () => {})[requestId] = sharePhone;

@@ -1,16 +1,42 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/constants/demo_account.dart';
+import '../../../../core/constants/validators.dart';
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/services/lease_firestore_mapper.dart';
 
 abstract class OwnerLeasesRepository {
-  Future<OwnerLeasesWorkspace> getWorkspace(String ownerEmail);
+  Future<OwnerLeasesWorkspace> getWorkspace({
+    required String ownerId,
+    required String ownerEmail,
+  });
+
+  Future<String?> approveApplication({
+    required OwnerApplicationItem app,
+    required String ownerId,
+    required String ownerName,
+  });
+
+  Future<void> rejectApplication(String applicationId);
+
+  Future<void> counterOfferApplication({
+    required String applicationId,
+    required int proposedRent,
+    required String note,
+    required String ownerName,
+  });
+
+  Future<void> markNidReviewed(String applicationId);
 }
 
-// TODO(Phase 3 - Member 3): Swap MockOwnerLeasesRepository for FirebaseOwnerLeasesRepository
 class MockOwnerLeasesRepository implements OwnerLeasesRepository {
   @override
-  Future<OwnerLeasesWorkspace> getWorkspace(String ownerEmail) async {
+  Future<OwnerLeasesWorkspace> getWorkspace({
+    required String ownerId,
+    required String ownerEmail,
+  }) async {
     await Future.delayed(const Duration(milliseconds: 350));
     if (!isDemoAccount(ownerEmail)) {
       return const OwnerLeasesWorkspace();
@@ -72,7 +98,8 @@ class MockOwnerLeasesRepository implements OwnerLeasesRepository {
           tenantRating: 4.9,
           monthlyRent: 30000,
           proposedRent: 28000,
-          negotiationNote: 'Would it be possible to agree on ৳ 28,000/mo for a 24-month stay?',
+          negotiationNote:
+              'Would it be possible to agree on ৳ 28,000/mo for a 24-month stay?',
           submittedAtLabel: 'Today, 11:20 AM',
           status: OwnerApplicationStatus.negotiating,
           requestedMoveInMonth: 'February 2027',
@@ -154,5 +181,235 @@ class MockOwnerLeasesRepository implements OwnerLeasesRepository {
         ),
       ],
     );
+  }
+
+  @override
+  Future<String?> approveApplication({
+    required OwnerApplicationItem app,
+    required String ownerId,
+    required String ownerName,
+  }) async =>
+      null;
+
+  @override
+  Future<void> rejectApplication(String applicationId) async {}
+
+  @override
+  Future<void> counterOfferApplication({
+    required String applicationId,
+    required int proposedRent,
+    required String note,
+    required String ownerName,
+  }) async {}
+
+  @override
+  Future<void> markNidReviewed(String applicationId) async {}
+}
+
+// NEW UPDATE (Mini Phase 3.3 - Live Firestore Owner Leases, Counter-Offers & One Active Lease Enforcement)
+class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockOwnerLeasesRepository _demoFallback;
+
+  FirebaseOwnerLeasesRepository({
+    FirebaseFirestore? firestore,
+    MockOwnerLeasesRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockOwnerLeasesRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  @override
+  Future<OwnerLeasesWorkspace> getWorkspace({
+    required String ownerId,
+    required String ownerEmail,
+  }) async {
+    if (isDemoAccount(ownerEmail)) {
+      return _demoFallback.getWorkspace(
+        ownerId: ownerId,
+        ownerEmail: ownerEmail,
+      );
+    }
+    if (ownerId.trim().isEmpty) return const OwnerLeasesWorkspace();
+
+    final agreementsSnap = await _firestore
+        .collection('agreements')
+        .where('ownerId', isEqualTo: ownerId)
+        .get();
+    final activeLeases = agreementsSnap.docs
+        .where((d) => (d.data()['status'] as String? ?? 'active') == 'active')
+        .map((d) => ownerActiveLeaseFromFirestoreMap(d.id, d.data()))
+        .toList();
+
+    final appsSnap = await _firestore
+        .collection('applications')
+        .where('ownerId', isEqualTo: ownerId)
+        .get();
+    final applications = appsSnap.docs
+        .where((d) => d.data()['status'] != 'cancelled')
+        .map((d) => ownerApplicationFromFirestoreMap(d.id, d.data()))
+        .toList();
+
+    return OwnerLeasesWorkspace(
+      activeLeases: activeLeases,
+      applications: applications,
+    );
+  }
+
+  @override
+  Future<String?> approveApplication({
+    required OwnerApplicationItem app,
+    required String ownerId,
+    required String ownerName,
+  }) async {
+    final partyError =
+        validateDistinctParties(ownerId: ownerId, tenantId: app.tenantId);
+    if (partyError != null) return partyError;
+
+    if (!app.canActivateNow) {
+      return 'Cannot approve yet: ${app.tenantName} is on an active lease until ${app.currentLeaseEndLabel ?? 'end date'} and has not submitted 2-month vacate notice.';
+    }
+
+    // Live check against Tenant's active agreements in Firestore.
+    if (app.tenantId.trim().isNotEmpty) {
+      final tenantAgreements = await _firestore
+          .collection('agreements')
+          .where('tenantId', isEqualTo: app.tenantId)
+          .get();
+      for (final doc in tenantAgreements.docs) {
+        final data = doc.data();
+        if ((data['status'] as String? ?? 'active') == 'active') {
+          final ruleErr = validateOneActiveLeaseRule(
+            hasActiveLease: true,
+            vacateNoticeSubmitted: data['vacateNoticeSubmitted'] == true,
+            activeLeaseTitle: data['propertyTitle'] as String?,
+          );
+          if (ruleErr != null) return ruleErr;
+        }
+      }
+    }
+
+    final propRef = _firestore.collection('properties').doc(app.propertyId);
+    final propSnap = await propRef.get();
+    final pData = propSnap.data();
+    if (pData != null && pData['occupied'] == true) {
+      return 'This property already has an active lease.';
+    }
+
+    final tpl = pData?['leaseTemplate'] as Map<String, dynamic>?;
+    final agreedRent = app.proposedRent ?? app.monthlyRent;
+    final securityDeposit = (tpl?['securityDeposit'] as num?)?.toInt() ??
+        (pData?['securityDeposit'] as num?)?.toInt() ??
+        agreedRent * 2;
+    final serviceCharge = (tpl?['serviceCharge'] as num?)?.toInt() ??
+        (pData?['serviceCharge'] as num?)?.toInt() ??
+        2000;
+    final paymentMethod =
+        tpl?['paymentMethod'] as String? ?? 'bKash / Bank Transfer';
+    final noticeDays = (tpl?['noticeDays'] as num?)?.toInt() ?? 60;
+    final durationMonths =
+        (tpl?['leaseDurationMonths'] as num?)?.toInt() ?? 12;
+    final address = pData?['address'] as String? ?? 'Dhaka';
+    final ownerRating = (pData?['ownerRating'] as num?)?.toDouble() ?? 4.9;
+
+    final now = DateTime.now();
+    final agreementPayload = agreementToFirestoreMap(
+      agreementId: 'lease-${app.propertyId}',
+      propertyId: app.propertyId,
+      propertyTitle: '${app.propertyTitle} ${app.unitLabel}'.trim(),
+      address: address,
+      ownerId: ownerId,
+      ownerName: ownerName,
+      ownerRating: ownerRating,
+      tenantId: app.tenantId,
+      tenantName: app.tenantName,
+      tenantOccupation: app.tenantOccupation,
+      tenantPhone: app.tenantPhone,
+      tenantEmail: app.tenantEmail,
+      tenantNid: app.nidNumber,
+      monthlyRent: agreedRent,
+      securityDeposit: securityDeposit,
+      serviceCharge: serviceCharge,
+      startDate: now,
+      endDate: DateTime(now.year, now.month + durationMonths, now.day),
+      paymentMethod: paymentMethod,
+      noticeDays: noticeDays,
+    );
+
+    await _firestore.collection('applications').doc(app.id).set({
+      'status': OwnerApplicationStatus.approved.name,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    await _firestore
+        .collection('agreements')
+        .doc('lease-${app.propertyId}')
+        .set({
+      ...agreementPayload,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    if (propSnap.exists) {
+      await propRef.set({
+        'occupied': true,
+        'status': 'occupied',
+        'tenantName': app.tenantName,
+        'statusNote': 'Active Lease',
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
+    return null;
+  }
+
+  @override
+  Future<void> rejectApplication(String applicationId) async {
+    await _firestore.collection('applications').doc(applicationId).set({
+      'status': OwnerApplicationStatus.rejected.name,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> counterOfferApplication({
+    required String applicationId,
+    required int proposedRent,
+    required String note,
+    required String ownerName,
+  }) async {
+    final docRef = _firestore.collection('applications').doc(applicationId);
+    final snap = await docRef.get();
+    final existingMsgs =
+        List<dynamic>.from(snap.data()?['messages'] as List<dynamic>? ?? []);
+    existingMsgs.add(
+      messageToMap(
+        LeaseNegotiationMessage(
+          senderRole: 'owner',
+          senderName: ownerName,
+          message: note,
+          proposedRent: proposedRent,
+          timestampLabel: 'Just now',
+        ),
+      ),
+    );
+
+    await docRef.set({
+      'status': 'counterOffer',
+      'proposedRent': proposedRent,
+      'counterOfferRent': proposedRent,
+      'counterOfferNote': 'Owner counter-offer: $note',
+      'negotiationNote': 'Owner counter-offer: $note',
+      'messages': existingMsgs,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> markNidReviewed(String applicationId) async {
+    await _firestore.collection('applications').doc(applicationId).set({
+      'nidReviewed': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 }

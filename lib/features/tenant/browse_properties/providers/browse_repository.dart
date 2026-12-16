@@ -1,16 +1,21 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/browse_properties_models.dart';
 import '../../../../core/models/owner_models.dart';
+import '../../../../core/services/property_firestore_mapper.dart';
 
 abstract class BrowseRepository {
-  Future<List<PropertyListing>> getVacantProperties();
+  Future<List<PropertyListing>> getVacantProperties({
+    String? excludeOwnerId,
+    String? userEmail,
+  });
 
   /// Exact-match NID lookup. Returns [] for anything that is not a
   /// full 17-digit NID so partial typing never hits the "backend".
   Future<List<OwnerSummary>> searchOwnersByNid(String nidDigits);
 }
 
-// TEMPORARY — the backend teammate replaces this class with
-// FirebaseBrowseRepository and changes ONE line in browse_providers.dart.
 class MockBrowseRepository implements BrowseRepository {
   // Owners are keyed by NID so both search and the owner profile
   // page read from the same source of truth.
@@ -57,7 +62,10 @@ class MockBrowseRepository implements BrowseRepository {
   }
 
   @override
-  Future<List<PropertyListing>> getVacantProperties() async {
+  Future<List<PropertyListing>> getVacantProperties({
+    String? excludeOwnerId,
+    String? userEmail,
+  }) async {
     await Future.delayed(const Duration(milliseconds: 800));
 
     return const [
@@ -170,5 +178,82 @@ class MockBrowseRepository implements BrowseRepository {
         rentNote: 'Service charge ৳5,000 extra',
       ),
     ];
+  }
+}
+
+// NEW UPDATE (Mini Phase 3.2 - Live Firestore Browse with No Self-Rental Filter)
+class FirebaseBrowseRepository implements BrowseRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockBrowseRepository _demoFallback;
+
+  FirebaseBrowseRepository({
+    FirebaseFirestore? firestore,
+    MockBrowseRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockBrowseRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  @override
+  Future<List<PropertyListing>> getVacantProperties({
+    String? excludeOwnerId,
+    String? userEmail,
+  }) async {
+    if (isDemoAccount(userEmail)) {
+      return _demoFallback.getVacantProperties(
+        excludeOwnerId: excludeOwnerId,
+        userEmail: userEmail,
+      );
+    }
+    final snap = await _firestore
+        .collection('properties')
+        .where('occupied', isEqualTo: false)
+        .get();
+    final rawDocs = snap.docs
+        .map((d) => <String, dynamic>{...d.data(), 'id': d.id})
+        .toList();
+    final visible = filterVacantExcludingOwner(rawDocs, excludeOwnerId ?? '');
+    return visible
+        .map((data) => listingFromFirestoreMap(data['id'] as String, data))
+        .toList();
+  }
+
+  @override
+  Future<List<OwnerSummary>> searchOwnersByNid(String nidDigits) async {
+    if (nidDigits.length != 17) return const [];
+    final snap = await _firestore
+        .collection('users')
+        .where('nid.nidNumber', isEqualTo: nidDigits)
+        .get();
+    final results = <OwnerSummary>[];
+    for (final doc in snap.docs) {
+      final data = doc.data();
+      final roles = (data['roles'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const <String>[];
+      if (!roles.contains('propertyOwner') &&
+          data['accountType'] != 'propertyOwner') {
+        continue;
+      }
+      final nid = data['nid'] as Map<String, dynamic>?;
+      final address = (nid?['address'] as String? ?? '').trim();
+      final area = address.isNotEmpty ? address.split(',').last.trim() : 'Dhaka';
+      results.add(
+        OwnerSummary(
+          id: doc.id,
+          name: (data['fullName'] as String? ?? '').trim().isNotEmpty
+              ? data['fullName'] as String
+              : 'Verified Owner',
+          nidNumber: nid?['nidNumber'] as String? ?? nidDigits,
+          area: area.isEmpty ? 'Dhaka' : area,
+          propertyCount: 0,
+          rating: (data['avgRating'] as num?)?.toDouble() ?? 0.0,
+          reviewCount: (data['ratingCount'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    }
+    return results;
   }
 }

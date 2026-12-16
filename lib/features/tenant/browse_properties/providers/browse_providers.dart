@@ -2,12 +2,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/browse_properties_models.dart';
 import '../../../../core/models/owner_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
+import '../../../auth/providers/auth_providers.dart';
 import 'browse_repository.dart';
 
-// When Firebase is ready: swap MockBrowseRepository for
-// FirebaseBrowseRepository here. That is the ONLY change needed.
+// UPDATED SECTION (Mini Phase 3.2 - Live Firestore Browse when Firebase is active)
 final browseRepositoryProvider = Provider<BrowseRepository>((ref) {
+  if (!isFlutterTest && FirebaseBootstrap.isReady) {
+    return FirebaseBrowseRepository();
+  }
   return MockBrowseRepository();
+});
+
+final _browseUserScopeProvider =
+    Provider<({String id, String email})>((ref) {
+  final user = ref.watch(authStateProvider).value?.user;
+  return (id: user?.id ?? '', email: user?.email ?? '');
 });
 
 final browsePropertiesProvider =
@@ -19,14 +30,22 @@ class BrowsePropertiesNotifier extends AsyncNotifier<List<PropertyListing>> {
   @override
   Future<List<PropertyListing>> build() {
     final repo = ref.watch(browseRepositoryProvider);
-    return repo.getVacantProperties();
+    final scope = ref.watch(_browseUserScopeProvider);
+    return repo.getVacantProperties(
+      excludeOwnerId: scope.id,
+      userEmail: scope.email,
+    );
   }
 
   Future<void> refresh() async {
+    final scope = ref.read(_browseUserScopeProvider);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() {
       final repo = ref.read(browseRepositoryProvider);
-      return repo.getVacantProperties();
+      return repo.getVacantProperties(
+        excludeOwnerId: scope.id,
+        userEmail: scope.email,
+      );
     });
   }
 }

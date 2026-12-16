@@ -7,6 +7,8 @@ enum AmenityIcon { generator, parking, guard, lift, intercom, balcony }
 
 class PropertyDetail {
   final String id;
+  // NEW UPDATE (Mini Phase 3.2 - Preserve real Owner UID for self-rental guard & profile routing)
+  final String ownerId;
   final String categoryLabel; // "Residential • Apt 5C"
   final bool moveInReady;
   final String title;
@@ -22,6 +24,7 @@ class PropertyDetail {
 
   const PropertyDetail({
     required this.id,
+    this.ownerId = 'owner-rafiq',
     required this.categoryLabel,
     required this.moveInReady,
     required this.title,
@@ -39,6 +42,7 @@ class PropertyDetail {
   factory PropertyDetail.fromJson(Map<String, dynamic> json) {
     return PropertyDetail(
       id: json['id'] as String,
+      ownerId: json['ownerId'] as String? ?? 'owner-rafiq',
       categoryLabel: json['categoryLabel'] as String,
       moveInReady: json['moveInReady'] as bool,
       title: json['title'] as String,

@@ -1,4 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/models/lease_review_models.dart';
+import '../../../../core/services/property_firestore_mapper.dart';
 
 // NEW UPDATE (Feedback #3 - Per-property Lease Review Target for Multi-Lease Requests)
 typedef LeaseReviewTarget = ({
@@ -198,4 +201,94 @@ class MockLeaseReviewRepository implements LeaseReviewRepository {
   Future<void> ownerRejectNegotiation() async {
     await Future.delayed(const Duration(milliseconds: 400));
   }
+}
+
+// NEW UPDATE (Mini Phase 3.2 - Live Firestore Lease Review synced with Owner Template)
+class FirebaseLeaseReviewRepository implements LeaseReviewRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockLeaseReviewRepository _mockFallback;
+  final Map<String, LeaseReviewData> _liveSessionByPropertyId = {};
+
+  FirebaseLeaseReviewRepository({
+    FirebaseFirestore? firestore,
+    MockLeaseReviewRepository? mockFallback,
+  })  : _firestoreOverride = firestore,
+        _mockFallback = mockFallback ?? MockLeaseReviewRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  @override
+  Future<LeaseReviewData> getLeaseReview({LeaseReviewTarget? target}) async {
+    if (target == null) {
+      return _mockFallback.getLeaseReview(target: target);
+    }
+    final existing = _liveSessionByPropertyId[target.propertyId];
+    if (existing != null &&
+        existing.status != LeaseReviewStatus.awaitingTenantSignature) {
+      return existing;
+    }
+    final snap =
+        await _firestore.collection('properties').doc(target.propertyId).get();
+    if (snap.exists && snap.data() != null) {
+      final live = leaseReviewFromFirestoreMap(snap.id, snap.data()!);
+      _liveSessionByPropertyId[target.propertyId] = live;
+      return live;
+    }
+    return _mockFallback.getLeaseReview(target: target);
+  }
+
+  @override
+  Future<LeaseReviewData> signAsTenant({LeaseReviewTarget? target}) async {
+    if (target != null) {
+      final base = await getLeaseReview(target: target);
+      if (_liveSessionByPropertyId.containsKey(target.propertyId)) {
+        final signed = LeaseReviewData(
+          id: base.id,
+          status: LeaseReviewStatus.sentToLandlord,
+          ownerId: base.ownerId,
+          landlordName: base.landlordName,
+          propertyTitle: base.propertyTitle,
+          zoneLabel: base.zoneLabel,
+          agreedMonthlyRent: base.agreedMonthlyRent,
+          securityDeposit: base.securityDeposit,
+          depositNote: base.depositNote,
+          tenancyDuration: base.tenancyDuration,
+          tenancyPeriod: base.tenancyPeriod,
+          rentPaymentWindow: base.rentPaymentWindow,
+          rentPaymentNote: base.rentPaymentNote,
+          deedTitle: base.deedTitle,
+          deedSubtitle: base.deedSubtitle,
+          clauses: base.clauses,
+          signatures: [
+            for (final s in base.signatures)
+              s.role.toLowerCase() == 'tenant'
+                  ? LeaseSignature(
+                      role: s.role,
+                      name: s.name,
+                      methodLabel: s.methodLabel,
+                      nidNumber: s.nidNumber,
+                      status: SignatureStatus.signed,
+                      dateLabel: 'TODAY',
+                    )
+                  : s,
+          ],
+        );
+        _liveSessionByPropertyId[target.propertyId] = signed;
+        return signed;
+      }
+    }
+    return _mockFallback.signAsTenant(target: target);
+  }
+
+  @override
+  Future<void> requestNegotiation() => _mockFallback.requestNegotiation();
+
+  @override
+  Future<LeaseReviewData> ownerEditLease({LeaseReviewTarget? target}) =>
+      _mockFallback.ownerEditLease(target: target);
+
+  @override
+  Future<void> ownerRejectNegotiation() =>
+      _mockFallback.ownerRejectNegotiation();
 }

@@ -1,11 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/lease_review_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
 import 'lease_review_repository.dart';
 
-// When Firebase is ready: swap MockLeaseReviewRepository for
-// FirebaseLeaseReviewRepository here. That is the ONLY change needed.
+// UPDATED SECTION (Mini Phase 3.2 - Live Firestore Lease Review when Firebase is active)
 final leaseReviewRepositoryProvider = Provider<LeaseReviewRepository>((ref) {
+  if (!isFlutterTest && FirebaseBootstrap.isReady) {
+    return FirebaseLeaseReviewRepository();
+  }
   return MockLeaseReviewRepository();
 });
 

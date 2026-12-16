@@ -1,23 +1,37 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/constants/demo_account.dart';
 import '../../../../core/constants/validators.dart';
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
 import '../../properties/providers/owner_properties_providers.dart';
 import 'owner_leases_repository.dart';
 
-// TODO(Phase 3 - Member 3): Swap MockOwnerLeasesRepository for FirebaseOwnerLeasesRepository
+// UPDATED SECTION (Mini Phase 3.3 - Live Firestore Owner Leases when Firebase is active)
 final ownerLeasesRepositoryProvider = Provider<OwnerLeasesRepository>(
-  (ref) => MockOwnerLeasesRepository(),
+  (ref) {
+    if (!isFlutterTest && FirebaseBootstrap.isReady) {
+      return FirebaseOwnerLeasesRepository();
+    }
+    return MockOwnerLeasesRepository();
+  },
 );
 
 /// Active sub-tab in OwnerLeasesScreen: 0 = Active Leases, 1 = Applications, 2 = Templates.
 final ownerLeasesTabProvider = StateProvider<int>((ref) => 0);
 
+final _ownerIdentityProvider =
+    Provider<({String id, String email})>((ref) {
+  final user = ref.watch(authStateProvider).value?.user;
+  return (id: user?.id ?? '', email: user?.email ?? '');
+});
+
 final _ownerEmailProvider = Provider<String>((ref) {
-  return ref.watch(authStateProvider).value?.user?.email ?? '';
+  return ref.watch(_ownerIdentityProvider).email;
 });
 
 final ownerLeasesProvider =
@@ -28,21 +42,45 @@ final ownerLeasesProvider =
 class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
   final Map<String, OwnerLeasesWorkspace> _overrides = {};
 
+  Future<OwnerLeasesWorkspace> _loadWithLiveTemplates(
+    String ownerId,
+    String email,
+  ) async {
+    final workspace = await ref
+        .read(ownerLeasesRepositoryProvider)
+        .getWorkspace(ownerId: ownerId, ownerEmail: email);
+    final liveTemplates =
+        await ref.read(ownerPropertiesRepositoryProvider).getTemplatesForOwner(
+              ownerId: ownerId,
+              ownerEmail: email,
+            );
+    if (liveTemplates.isEmpty) return workspace;
+    final liveIds = liveTemplates.map((t) => t.id).toSet();
+    return workspace.copyWith(
+      templates: [
+        ...liveTemplates,
+        ...workspace.templates.where((t) => !liveIds.contains(t.id)),
+      ],
+    );
+  }
+
   @override
   Future<OwnerLeasesWorkspace> build() async {
-    final email = ref.watch(_ownerEmailProvider);
-    if (_overrides.containsKey(email)) {
-      return _overrides[email]!;
+    final identity = ref.watch(_ownerIdentityProvider);
+    ref.watch(ownerLeasesRepositoryProvider);
+    ref.watch(ownerPropertiesRepositoryProvider);
+    if (_overrides.containsKey(identity.email)) {
+      return _overrides[identity.email]!;
     }
-    return ref.watch(ownerLeasesRepositoryProvider).getWorkspace(email);
+    return _loadWithLiveTemplates(identity.id, identity.email);
   }
 
   Future<void> refresh() async {
-    final email = ref.read(_ownerEmailProvider);
-    _overrides.remove(email);
+    final identity = ref.read(_ownerIdentityProvider);
+    _overrides.remove(identity.email);
     state = const AsyncLoading();
     state = await AsyncValue.guard(
-      () => ref.read(ownerLeasesRepositoryProvider).getWorkspace(email),
+      () => _loadWithLiveTemplates(identity.id, identity.email),
     );
   }
 
@@ -50,6 +88,9 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     final user = ref.read(authStateProvider).value?.user;
     final email = user?.email ?? '';
     final ownerId = user?.id ?? email;
+    final ownerName = user?.fullName ?? 'Property Owner';
+    final repo = ref.read(ownerLeasesRepositoryProvider);
+    final propNotifier = ref.read(ownerPropertiesProvider.notifier);
     final current = state.valueOrNull ?? await future;
 
     final idx = current.applications.indexWhere((a) => a.id == applicationId);
@@ -63,6 +104,15 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     // NEW UPDATE (Mini Phase 2.1 Single Active Lease Safeguard)
     if (!app.canActivateNow) {
       return 'Cannot approve yet: ${app.tenantName} is on an active lease until ${app.currentLeaseEndLabel ?? 'end date'} and has not submitted 2-month vacate notice.';
+    }
+
+    if (!isDemoAccount(email)) {
+      final repoErr = await repo.approveApplication(
+        app: app,
+        ownerId: ownerId,
+        ownerName: ownerName,
+      );
+      if (repoErr != null) return repoErr;
     }
 
     final updatedApps = [
@@ -100,15 +150,17 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     );
     _overrides[email] = updated;
     state = AsyncData(updated);
-    await ref
-        .read(ownerPropertiesProvider.notifier)
-        .markOccupied(app.propertyId, app.tenantName);
+    await propNotifier.markOccupied(app.propertyId, app.tenantName);
     return null;
   }
 
   Future<void> rejectApplication(String applicationId) async {
     final email = ref.read(_ownerEmailProvider);
+    final repo = ref.read(ownerLeasesRepositoryProvider);
     final current = state.valueOrNull ?? await future;
+    if (!isDemoAccount(email)) {
+      await repo.rejectApplication(applicationId);
+    }
     final updated = current.copyWith(
       applications: [
         for (final a in current.applications)
@@ -130,7 +182,16 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     final user = ref.read(authStateProvider).value?.user;
     final email = user?.email ?? '';
     final ownerName = user?.fullName ?? 'Owner';
+    final repo = ref.read(ownerLeasesRepositoryProvider);
     final current = state.valueOrNull ?? await future;
+    if (!isDemoAccount(email)) {
+      await repo.counterOfferApplication(
+        applicationId: applicationId,
+        proposedRent: proposedRent,
+        note: note,
+        ownerName: ownerName,
+      );
+    }
     final updated = current.copyWith(
       applications: [
         for (final a in current.applications)
@@ -160,7 +221,11 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
 
   Future<void> markNidReviewed(String applicationId) async {
     final email = ref.read(_ownerEmailProvider);
+    final repo = ref.read(ownerLeasesRepositoryProvider);
     final current = state.valueOrNull ?? await future;
+    if (!isDemoAccount(email)) {
+      await repo.markNidReviewed(applicationId);
+    }
     final updated = current.copyWith(
       applications: [
         for (final a in current.applications)
@@ -187,6 +252,7 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
   Future<void> updateTemplate(OwnerLeaseTemplate template) async {
     final email = ref.read(_ownerEmailProvider);
     final current = state.valueOrNull ?? await future;
+    final propNotifier = ref.read(ownerPropertiesProvider.notifier);
     final updated = current.copyWith(
       templates: [
         for (final t in current.templates)
@@ -196,8 +262,6 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     _overrides[email] = updated;
     state = AsyncData(updated);
     // NEW UPDATE (Feedback #7 - Sync edited template terms back to vacant property)
-    await ref
-        .read(ownerPropertiesProvider.notifier)
-        .updatePropertyFromTemplate(template);
+    await propNotifier.updatePropertyFromTemplate(template);
   }
 }

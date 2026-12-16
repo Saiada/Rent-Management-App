@@ -280,6 +280,41 @@ class OwnerLeaseTemplate {
         renewalByMutualAgreement:
             renewalByMutualAgreement ?? this.renewalByMutualAgreement,
       );
+
+  // NEW UPDATE (Mini Phase 3.2 - Firestore Template Serialization)
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'propertyId': propertyId,
+        'propertyTitle': propertyTitle,
+        'propertyAddress': propertyAddress,
+        'monthlyRent': monthlyRent,
+        'securityDeposit': securityDeposit,
+        'serviceCharge': serviceCharge,
+        'leaseDurationMonths': leaseDurationMonths,
+        'noticeDays': noticeDays,
+        'paymentMethod': paymentMethod,
+        'tenantPaysUtilities': tenantPaysUtilities,
+        'renewalByMutualAgreement': renewalByMutualAgreement,
+      };
+
+  factory OwnerLeaseTemplate.fromJson(Map<String, dynamic> json) =>
+      OwnerLeaseTemplate(
+        id: json['id'] as String? ?? 'tpl-${json['propertyId'] ?? ''}',
+        propertyId: json['propertyId'] as String? ?? '',
+        propertyTitle: json['propertyTitle'] as String? ?? '',
+        propertyAddress: json['propertyAddress'] as String? ?? '',
+        monthlyRent: (json['monthlyRent'] as num?)?.toInt() ?? 0,
+        securityDeposit: (json['securityDeposit'] as num?)?.toInt() ?? 0,
+        serviceCharge: (json['serviceCharge'] as num?)?.toInt() ?? 0,
+        leaseDurationMonths:
+            (json['leaseDurationMonths'] as num?)?.toInt() ?? 12,
+        noticeDays: (json['noticeDays'] as num?)?.toInt() ?? 60,
+        paymentMethod:
+            json['paymentMethod'] as String? ?? 'bKash / Bank Transfer',
+        tenantPaysUtilities: json['tenantPaysUtilities'] as bool? ?? true,
+        renewalByMutualAgreement:
+            json['renewalByMutualAgreement'] as bool? ?? true,
+      );
 }
 
 class OwnerLeasesWorkspace {

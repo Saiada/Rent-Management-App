@@ -1,20 +1,31 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/tenant_dashboard_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
 import 'dashboard_repository.dart';
 
-// When Firebase is ready: swap MockDashboardRepository for
-// FirebaseDashboardRepository here. That is the ONLY change needed.
+// UPDATED SECTION (Mini Phase 3.3 - Live Firestore Dashboard when Firebase is active)
 final dashboardRepositoryProvider = Provider<DashboardRepository>((ref) {
+  if (!isFlutterTest && FirebaseBootstrap.isReady) {
+    return FirebaseDashboardRepository();
+  }
   return MockDashboardRepository();
 });
 
-// Now driven by the logged-in user. Falls back to the demo id only
-// while the auth state is still loading.
-final currentTenantIdProvider = Provider<String>((ref) {
+final _dashboardUserScopeProvider =
+    Provider<({String id, String email, String fullName})>((ref) {
   final user = ref.watch(authStateProvider).value?.user;
-  return user?.id ?? 'tenant-demo-001';
+  return (
+    id: user?.id ?? 'tenant-demo-001',
+    email: user?.email ?? '',
+    fullName: user?.fullName ?? '',
+  );
+});
+
+final currentTenantIdProvider = Provider<String>((ref) {
+  return ref.watch(_dashboardUserScopeProvider).id;
 });
 
 final tenantDashboardProvider =
@@ -26,15 +37,24 @@ class TenantDashboardNotifier extends AsyncNotifier<TenantDashboardData> {
   @override
   Future<TenantDashboardData> build() {
     final repo = ref.watch(dashboardRepositoryProvider);
-    final tenantId = ref.watch(currentTenantIdProvider);
-    return repo.getDashboardData(tenantId);
+    final scope = ref.watch(_dashboardUserScopeProvider);
+    return repo.getDashboardData(
+      scope.id,
+      email: scope.email,
+      fullName: scope.fullName,
+    );
   }
 
   Future<void> refresh() async {
     state = const AsyncLoading();
     state = await AsyncValue.guard(() {
       final repo = ref.read(dashboardRepositoryProvider);
-      return repo.getDashboardData(ref.read(currentTenantIdProvider));
+      final scope = ref.read(_dashboardUserScopeProvider);
+      return repo.getDashboardData(
+        scope.id,
+        email: scope.email,
+        fullName: scope.fullName,
+      );
     });
   }
 }

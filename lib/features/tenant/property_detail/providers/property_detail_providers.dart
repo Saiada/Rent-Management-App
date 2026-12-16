@@ -1,11 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/property_detail_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
 import 'property_detail_repository.dart';
 
-// When Firebase is ready: swap MockPropertyDetailRepository for
-// FirebasePropertyDetailRepository here. That is the ONLY change needed.
+// UPDATED SECTION (Mini Phase 3.2 - Live Firestore Property Detail when Firebase is active)
 final propertyDetailRepositoryProvider = Provider<PropertyDetailRepository>((ref) {
+  if (!isFlutterTest && FirebaseBootstrap.isReady) {
+    return FirebasePropertyDetailRepository();
+  }
   return MockPropertyDetailRepository();
 });
 

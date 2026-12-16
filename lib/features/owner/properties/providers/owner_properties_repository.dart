@@ -1,14 +1,47 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/services/property_firestore_mapper.dart';
 
 abstract class OwnerPropertiesRepository {
-  Future<List<OwnerPropertyItem>> getProperties(String ownerEmail);
+  Future<List<OwnerPropertyItem>> getProperties({
+    required String ownerId,
+    required String ownerEmail,
+  });
+
+  Future<void> saveProperty({
+    required OwnerPropertyItem property,
+    required String ownerId,
+    required String ownerName,
+    String ownerEmail = '',
+    String ownerPhone = '',
+    double ownerRating = 0.0,
+    int ownerRatingCount = 0,
+    OwnerLeaseTemplate? template,
+  });
+
+  Future<void> updateTemplateForVacantProperty({
+    required OwnerLeaseTemplate template,
+  });
+
+  Future<void> markPropertyOccupied({
+    required String propertyId,
+    required String tenantName,
+  });
+
+  Future<List<OwnerLeaseTemplate>> getTemplatesForOwner({
+    required String ownerId,
+    required String ownerEmail,
+  });
 }
 
-// TODO(Phase 3 - Member 3): Swap MockOwnerPropertiesRepository for FirebaseOwnerPropertiesRepository
 class MockOwnerPropertiesRepository implements OwnerPropertiesRepository {
   @override
-  Future<List<OwnerPropertyItem>> getProperties(String ownerEmail) async {
+  Future<List<OwnerPropertyItem>> getProperties({
+    required String ownerId,
+    required String ownerEmail,
+  }) async {
     await Future.delayed(const Duration(milliseconds: 350));
     if (!isDemoAccount(ownerEmail)) {
       return const [];
@@ -93,5 +126,156 @@ class MockOwnerPropertiesRepository implements OwnerPropertiesRepository {
         leaseLinkToken: 'palm-1c-demo',
       ),
     ];
+  }
+
+  @override
+  Future<void> saveProperty({
+    required OwnerPropertyItem property,
+    required String ownerId,
+    required String ownerName,
+    String ownerEmail = '',
+    String ownerPhone = '',
+    double ownerRating = 0.0,
+    int ownerRatingCount = 0,
+    OwnerLeaseTemplate? template,
+  }) async {}
+
+  @override
+  Future<void> updateTemplateForVacantProperty({
+    required OwnerLeaseTemplate template,
+  }) async {}
+
+  @override
+  Future<void> markPropertyOccupied({
+    required String propertyId,
+    required String tenantName,
+  }) async {}
+
+  @override
+  Future<List<OwnerLeaseTemplate>> getTemplatesForOwner({
+    required String ownerId,
+    required String ownerEmail,
+  }) async =>
+      const [];
+}
+
+// NEW UPDATE (Mini Phase 3.2 - Live Cloud Firestore Owner Properties & Template Sync)
+class FirebaseOwnerPropertiesRepository implements OwnerPropertiesRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockOwnerPropertiesRepository _demoFallback;
+
+  FirebaseOwnerPropertiesRepository({
+    FirebaseFirestore? firestore,
+    MockOwnerPropertiesRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockOwnerPropertiesRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  CollectionReference<Map<String, dynamic>> get _properties =>
+      _firestore.collection('properties');
+
+  @override
+  Future<List<OwnerPropertyItem>> getProperties({
+    required String ownerId,
+    required String ownerEmail,
+  }) async {
+    if (isDemoAccount(ownerEmail)) {
+      return _demoFallback.getProperties(
+        ownerId: ownerId,
+        ownerEmail: ownerEmail,
+      );
+    }
+    if (ownerId.trim().isEmpty) return const [];
+    final snap = await _properties.where('ownerId', isEqualTo: ownerId).get();
+    final items = snap.docs
+        .map((doc) => propertyFromFirestoreMap(doc.id, doc.data()))
+        .toList();
+    return items;
+  }
+
+  @override
+  Future<void> saveProperty({
+    required OwnerPropertyItem property,
+    required String ownerId,
+    required String ownerName,
+    String ownerEmail = '',
+    String ownerPhone = '',
+    double ownerRating = 0.0,
+    int ownerRatingCount = 0,
+    OwnerLeaseTemplate? template,
+  }) async {
+    if (isDemoAccount(ownerEmail) || ownerId.trim().isEmpty) return;
+    final map = propertyToFirestoreMap(
+      property: property,
+      ownerId: ownerId,
+      ownerName: ownerName,
+      ownerEmail: ownerEmail,
+      ownerPhone: ownerPhone,
+      ownerRating: ownerRating,
+      ownerRatingCount: ownerRatingCount,
+      template: template,
+    );
+    await _properties.doc(property.id).set({
+      ...map,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> updateTemplateForVacantProperty({
+    required OwnerLeaseTemplate template,
+  }) async {
+    if (template.propertyId.trim().isEmpty) return;
+    final docRef = _properties.doc(template.propertyId);
+    final snap = await docRef.get();
+    if (!snap.exists || snap.data() == null) return;
+    // Guard: active (occupied) lease terms are only edited via tenant negotiation/counter-offer.
+    if (snap.data()!['occupied'] == true) return;
+    final noticeMonths = (template.noticeDays / 30).round().clamp(1, 12);
+    await docRef.set({
+      'monthlyRent': template.monthlyRent,
+      'securityDeposit': template.securityDeposit,
+      'serviceCharge': template.serviceCharge,
+      'minLeaseDuration': '${template.leaseDurationMonths} Months',
+      'noticePeriod':
+          '$noticeMonths ${noticeMonths == 1 ? 'Month' : 'Months'}',
+      'leaseTemplate': template.toJson(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> markPropertyOccupied({
+    required String propertyId,
+    required String tenantName,
+  }) async {
+    if (propertyId.trim().isEmpty) return;
+    final docRef = _properties.doc(propertyId);
+    final snap = await docRef.get();
+    if (!snap.exists) return;
+    await docRef.set({
+      'occupied': true,
+      'status': 'occupied',
+      'tenantName': tenantName,
+      'statusNote': 'Active Lease',
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<List<OwnerLeaseTemplate>> getTemplatesForOwner({
+    required String ownerId,
+    required String ownerEmail,
+  }) async {
+    if (isDemoAccount(ownerEmail) || ownerId.trim().isEmpty) {
+      return const [];
+    }
+    final snap = await _properties.where('ownerId', isEqualTo: ownerId).get();
+    return snap.docs
+        .map((doc) => templateFromFirestoreMap(doc.id, doc.data()))
+        .toList();
   }
 }

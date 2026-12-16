@@ -97,7 +97,8 @@ class PropertyDetailScreen extends ConsumerWidget {
               propertyTitle: detail.title,
               zoneLabel: detail.address,
               landlordName: detail.landlord.name,
-              ownerId: 'owner-rafiq',
+              // UPDATED SECTION (Mini Phase 3.2 - Pass Real Owner ID to Lease Review)
+              ownerId: detail.ownerId,
               monthlyRent: detail.monthlyRent.round(),
               securityDeposit: detail.advanceDeposit.round(),
             );

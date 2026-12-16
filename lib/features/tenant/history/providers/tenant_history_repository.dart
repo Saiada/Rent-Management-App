@@ -1,21 +1,59 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/constants/demo_account.dart';
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/tenant_history_models.dart';
+import '../../../../core/services/lease_firestore_mapper.dart';
 
 abstract class TenantHistoryRepository {
-  Future<TenantHistoryData> getHistory(String tenantId);
+  Future<TenantHistoryData> getHistory(String tenantId, {String? email});
+
+  Future<void> submitApplication({
+    required RequestedLeaseItem item,
+    required String tenantId,
+    required String tenantName,
+    String tenantEmail = '',
+    String tenantPhone = '',
+    String tenantNid = '',
+    double tenantRating = 4.8,
+    bool hasCurrentActiveLease = false,
+    String? currentLeaseEndLabel,
+    bool vacateNoticeSubmitted = false,
+  });
+
+  Future<void> cancelApplication({
+    required String requestId,
+    required String tenantId,
+  });
+
+  Future<void> replyToApplication({
+    required String requestId,
+    required String tenantId,
+    required LeaseNegotiationMessage message,
+    int? proposedRent,
+    bool? sharePhoneBeforeApproval,
+  });
+
+  Future<String?> acceptCounterOffer({
+    required String requestId,
+    required String tenantId,
+    required String tenantName,
+    String tenantEmail = '',
+    String tenantPhone = '',
+    String tenantNid = '',
+  });
+
+  Future<void> submitVacateNotice(String tenantId);
 }
 
-// TEMPORARY — backend teammate swaps in FirebaseTenantHistoryRepository
-// and changes ONE line in tenant_history_providers.dart.
 class MockTenantHistoryRepository implements TenantHistoryRepository {
   @override
-  Future<TenantHistoryData> getHistory(String tenantId) async {
+  Future<TenantHistoryData> getHistory(String tenantId, {String? email}) async {
     await Future.delayed(const Duration(milliseconds: 500));
 
     // NEW UPDATE (Single Demo Account vs Clean User State)
-    if (!isDemoAccount(tenantId)) {
+    if (!isDemoAccount(email ?? tenantId)) {
       return const TenantHistoryData(
         activeLease: null,
         pastTenancies: [],
@@ -139,5 +177,346 @@ class MockTenantHistoryRepository implements TenantHistoryRepository {
         ),
       ],
     );
+  }
+
+  @override
+  Future<void> submitApplication({
+    required RequestedLeaseItem item,
+    required String tenantId,
+    required String tenantName,
+    String tenantEmail = '',
+    String tenantPhone = '',
+    String tenantNid = '',
+    double tenantRating = 4.8,
+    bool hasCurrentActiveLease = false,
+    String? currentLeaseEndLabel,
+    bool vacateNoticeSubmitted = false,
+  }) async {}
+
+  @override
+  Future<void> cancelApplication({
+    required String requestId,
+    required String tenantId,
+  }) async {}
+
+  @override
+  Future<void> replyToApplication({
+    required String requestId,
+    required String tenantId,
+    required LeaseNegotiationMessage message,
+    int? proposedRent,
+    bool? sharePhoneBeforeApproval,
+  }) async {}
+
+  @override
+  Future<String?> acceptCounterOffer({
+    required String requestId,
+    required String tenantId,
+    required String tenantName,
+    String tenantEmail = '',
+    String tenantPhone = '',
+    String tenantNid = '',
+  }) async =>
+      null;
+
+  @override
+  Future<void> submitVacateNotice(String tenantId) async {}
+}
+
+// NEW UPDATE (Mini Phase 3.3 - Live Firestore Tenant Applications, Active Leases & Vacate Sync)
+class FirebaseTenantHistoryRepository implements TenantHistoryRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockTenantHistoryRepository _demoFallback;
+
+  FirebaseTenantHistoryRepository({
+    FirebaseFirestore? firestore,
+    MockTenantHistoryRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockTenantHistoryRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  Future<DocumentReference<Map<String, dynamic>>?> _resolveAppDoc(
+    String requestId,
+    String tenantId,
+  ) async {
+    final direct = _firestore.collection('applications').doc(requestId);
+    final directSnap = await direct.get();
+    if (directSnap.exists) return direct;
+
+    final scoped = _firestore
+        .collection('applications')
+        .doc(scopedApplicationDocId(requestId, tenantId));
+    final scopedSnap = await scoped.get();
+    if (scopedSnap.exists) return scoped;
+    return null;
+  }
+
+  @override
+  Future<TenantHistoryData> getHistory(String tenantId, {String? email}) async {
+    if (isDemoAccount(email ?? tenantId)) {
+      return _demoFallback.getHistory(tenantId, email: email);
+    }
+    if (tenantId.trim().isEmpty) {
+      return const TenantHistoryData();
+    }
+
+    final agreementsSnap = await _firestore
+        .collection('agreements')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+
+    ActiveLeaseInfo? activeLease;
+    var vacateSubmitted = false;
+    final pastTenancies = <PastTenancy>[];
+
+    for (final doc in agreementsSnap.docs) {
+      final data = doc.data();
+      final status = data['status'] as String? ?? 'active';
+      if (status == 'active' && activeLease == null) {
+        activeLease = tenantActiveLeaseFromFirestoreMap(data);
+        vacateSubmitted = data['vacateNoticeSubmitted'] as bool? ?? false;
+      } else if (status == 'completed') {
+        pastTenancies.add(pastTenancyFromFirestoreMap(data));
+      }
+    }
+
+    final appsSnap = await _firestore
+        .collection('applications')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    final requestedLeases = appsSnap.docs
+        .map((d) => requestedLeaseFromFirestoreMap(d.id, d.data()))
+        .toList();
+
+    return TenantHistoryData(
+      activeLease: activeLease,
+      pastTenancies: pastTenancies,
+      payments: const [],
+      requestedLeases: requestedLeases,
+      vacateNoticeSubmitted: vacateSubmitted,
+    );
+  }
+
+  @override
+  Future<void> submitApplication({
+    required RequestedLeaseItem item,
+    required String tenantId,
+    required String tenantName,
+    String tenantEmail = '',
+    String tenantPhone = '',
+    String tenantNid = '',
+    double tenantRating = 4.8,
+    bool hasCurrentActiveLease = false,
+    String? currentLeaseEndLabel,
+    bool vacateNoticeSubmitted = false,
+  }) async {
+    if (isDemoAccount(tenantEmail) || tenantId.trim().isEmpty) return;
+
+    var unitLabel = '';
+    var securityDeposit = item.monthlyRent * 2;
+    var serviceCharge = 2000;
+    var paymentMethod = 'bKash / Bank Transfer';
+    var noticeDays = 60;
+
+    final propSnap =
+        await _firestore.collection('properties').doc(item.propertyId).get();
+    if (propSnap.exists && propSnap.data() != null) {
+      final pData = propSnap.data()!;
+      unitLabel = pData['unitLabel'] as String? ?? '';
+      final tpl = pData['leaseTemplate'] as Map<String, dynamic>?;
+      securityDeposit = (tpl?['securityDeposit'] as num?)?.toInt() ??
+          (pData['securityDeposit'] as num?)?.toInt() ??
+          securityDeposit;
+      serviceCharge = (tpl?['serviceCharge'] as num?)?.toInt() ??
+          (pData['serviceCharge'] as num?)?.toInt() ??
+          serviceCharge;
+      paymentMethod = tpl?['paymentMethod'] as String? ?? paymentMethod;
+      noticeDays = (tpl?['noticeDays'] as num?)?.toInt() ?? noticeDays;
+    }
+
+    final payload = applicationToFirestoreMap(
+      item: item,
+      tenantId: tenantId,
+      tenantName: tenantName,
+      tenantEmail: tenantEmail,
+      tenantPhone: tenantPhone,
+      tenantNid: tenantNid,
+      tenantRating: tenantRating,
+      unitLabel: unitLabel,
+      hasCurrentActiveLease: hasCurrentActiveLease,
+      currentLeaseEndLabel: currentLeaseEndLabel,
+      vacateNoticeSubmitted: vacateNoticeSubmitted,
+      securityDeposit: securityDeposit,
+      serviceCharge: serviceCharge,
+      paymentMethod: paymentMethod,
+      noticeDays: noticeDays,
+    );
+    final docId = payload['id'] as String;
+    await _firestore.collection('applications').doc(docId).set({
+      ...payload,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> cancelApplication({
+    required String requestId,
+    required String tenantId,
+  }) async {
+    final docRef = await _resolveAppDoc(requestId, tenantId);
+    if (docRef == null) return;
+    await docRef.set({
+      'status': LeaseRequestStatus.cancelled.name,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> replyToApplication({
+    required String requestId,
+    required String tenantId,
+    required LeaseNegotiationMessage message,
+    int? proposedRent,
+    bool? sharePhoneBeforeApproval,
+  }) async {
+    final docRef = await _resolveAppDoc(requestId, tenantId);
+    if (docRef == null) return;
+    final snap = await docRef.get();
+    final existingMsgs =
+        List<dynamic>.from(snap.data()?['messages'] as List<dynamic>? ?? []);
+    existingMsgs.add(messageToMap(message));
+
+    await docRef.set({
+      'messages': existingMsgs,
+      'status': LeaseRequestStatus.negotiating.name,
+      'negotiationNote': message.message,
+      if (proposedRent != null) 'proposedRent': proposedRent,
+      if (sharePhoneBeforeApproval != null)
+        'sharePhoneBeforeApproval': sharePhoneBeforeApproval,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<String?> acceptCounterOffer({
+    required String requestId,
+    required String tenantId,
+    required String tenantName,
+    String tenantEmail = '',
+    String tenantPhone = '',
+    String tenantNid = '',
+  }) async {
+    if (isDemoAccount(tenantEmail) || tenantId.trim().isEmpty) return null;
+
+    final agreementsSnap = await _firestore
+        .collection('agreements')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    for (final doc in agreementsSnap.docs) {
+      final data = doc.data();
+      if ((data['status'] as String? ?? 'active') == 'active') {
+        final vacateOk = data['vacateNoticeSubmitted'] as bool? ?? false;
+        final err = validateOneActiveLeaseRule(
+          hasActiveLease: true,
+          vacateNoticeSubmitted: vacateOk,
+          activeLeaseTitle: data['propertyTitle'] as String?,
+        );
+        if (err != null) return err;
+      }
+    }
+
+    final docRef = await _resolveAppDoc(requestId, tenantId);
+    if (docRef == null) return 'Application not found.';
+    final appSnap = await docRef.get();
+    final appData = appSnap.data();
+    if (appData == null) return 'Application not found.';
+
+    final propertyId = appData['propertyId'] as String? ?? '';
+    final monthlyRent = (appData['counterOfferRent'] as num?)?.toInt() ??
+        (appData['proposedRent'] as num?)?.toInt() ??
+        (appData['monthlyRent'] as num?)?.toInt() ??
+        0;
+    final now = DateTime.now();
+    final agreementPayload = agreementToFirestoreMap(
+      agreementId: 'lease-$propertyId',
+      propertyId: propertyId,
+      propertyTitle:
+          appData['fullPropertyTitle'] as String? ??
+              '${appData['propertyTitle'] ?? 'Property'}',
+      address: appData['address'] as String? ?? 'Dhaka',
+      ownerId: appData['ownerId'] as String? ?? '',
+      ownerName: appData['ownerName'] as String? ?? 'Property Owner',
+      tenantId: tenantId,
+      tenantName: tenantName,
+      tenantOccupation: appData['tenantOccupation'] as String? ?? 'Resident',
+      tenantPhone: tenantPhone,
+      tenantEmail: tenantEmail,
+      tenantNid: tenantNid,
+      monthlyRent: monthlyRent,
+      securityDeposit:
+          (appData['securityDeposit'] as num?)?.toInt() ?? monthlyRent * 2,
+      serviceCharge: (appData['serviceCharge'] as num?)?.toInt() ?? 2000,
+      startDate: now,
+      endDate: DateTime(now.year + 1, now.month, now.day),
+      paymentMethod:
+          appData['paymentMethod'] as String? ?? 'bKash / Bank Transfer',
+      noticeDays: (appData['noticeDays'] as num?)?.toInt() ?? 60,
+    );
+
+    await docRef.set({
+      'status': LeaseRequestStatus.approved.name,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    await _firestore
+        .collection('agreements')
+        .doc('lease-$propertyId')
+        .set({
+      ...agreementPayload,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    if (propertyId.isNotEmpty) {
+      await _firestore.collection('properties').doc(propertyId).set({
+        'occupied': true,
+        'status': 'occupied',
+        'tenantName': tenantName,
+        'statusNote': 'Active Lease',
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
+    return null;
+  }
+
+  @override
+  Future<void> submitVacateNotice(String tenantId) async {
+    if (tenantId.trim().isEmpty || isDemoAccount(tenantId)) return;
+    final agreementsSnap = await _firestore
+        .collection('agreements')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    for (final doc in agreementsSnap.docs) {
+      if ((doc.data()['status'] as String? ?? 'active') == 'active') {
+        await doc.reference.set({
+          'vacateNoticeSubmitted': true,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    }
+
+    final appsSnap = await _firestore
+        .collection('applications')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    for (final doc in appsSnap.docs) {
+      await doc.reference.set({
+        'vacateNoticeSubmitted': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
   }
 }

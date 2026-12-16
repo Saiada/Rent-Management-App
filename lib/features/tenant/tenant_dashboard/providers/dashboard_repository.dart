@@ -1,24 +1,32 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/tenant_dashboard_models.dart';
+import '../../../../core/services/lease_firestore_mapper.dart';
 
 abstract class DashboardRepository {
-  Future<TenantDashboardData> getDashboardData(String tenantId);
+  Future<TenantDashboardData> getDashboardData(
+    String tenantId, {
+    String? email,
+    String? fullName,
+  });
 }
 
-// TEMPORARY — the backend teammate replaces this class with
-// FirebaseDashboardRepository and changes ONE line in dashboard_providers.dart.
-// Nothing else in the app changes.
 class MockDashboardRepository implements DashboardRepository {
   @override
-  Future<TenantDashboardData> getDashboardData(String tenantId) async {
+  Future<TenantDashboardData> getDashboardData(
+    String tenantId, {
+    String? email,
+    String? fullName,
+  }) async {
     await Future.delayed(const Duration(milliseconds: 500));
 
     // NEW UPDATE (Single Demo Account vs Clean User State)
-    if (!isDemoAccount(tenantId)) {
+    if (!isDemoAccount(email ?? tenantId)) {
       return TenantDashboardData(
-        tenantFullName: tenantId.contains('@')
-            ? tenantId.split('@').first
-            : 'Tenant',
+        tenantFullName: (fullName ?? '').trim().isNotEmpty
+            ? fullName!.trim()
+            : (tenantId.contains('@') ? tenantId.split('@').first : 'Tenant'),
         propertyName: '',
         unitName: '',
         area: '',
@@ -63,9 +71,64 @@ class MockDashboardRepository implements DashboardRepository {
         LedgerEntry(
           type: LedgerEntryType.notice,
           title: 'Building Advisory — Saturday',
-          detail: 'Water pump maintenance scheduled on Saturday 10 AM by caretaker Abdul.',
+          detail:
+              'Water pump maintenance scheduled on Saturday 10 AM by caretaker Abdul.',
         ),
       ],
+    );
+  }
+}
+
+// NEW UPDATE (Mini Phase 3.3 - Live Firestore Tenant Active Lease Dashboard)
+class FirebaseDashboardRepository implements DashboardRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockDashboardRepository _demoFallback;
+
+  FirebaseDashboardRepository({
+    FirebaseFirestore? firestore,
+    MockDashboardRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockDashboardRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  @override
+  Future<TenantDashboardData> getDashboardData(
+    String tenantId, {
+    String? email,
+    String? fullName,
+  }) async {
+    if (isDemoAccount(email ?? tenantId)) {
+      return _demoFallback.getDashboardData(
+        tenantId,
+        email: email,
+        fullName: fullName,
+      );
+    }
+
+    final displayName =
+        (fullName ?? '').trim().isNotEmpty ? fullName!.trim() : 'Tenant';
+    if (tenantId.trim().isEmpty) {
+      return tenantDashboardFromAgreementMap(tenantFullName: displayName);
+    }
+
+    final snap = await _firestore
+        .collection('agreements')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    Map<String, dynamic>? activeDoc;
+    for (final doc in snap.docs) {
+      final data = doc.data();
+      if ((data['status'] as String? ?? 'active') == 'active') {
+        activeDoc = data;
+        break;
+      }
+    }
+
+    return tenantDashboardFromAgreementMap(
+      tenantFullName: displayName,
+      activeAgreement: activeDoc,
     );
   }
 }

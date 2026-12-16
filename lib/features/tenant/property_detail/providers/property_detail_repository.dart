@@ -1,4 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/models/property_detail_models.dart';
+import '../../../../core/services/property_firestore_mapper.dart';
 
 abstract class PropertyDetailRepository {
   Future<PropertyDetail> getPropertyDetail(String propertyId);
@@ -85,5 +88,29 @@ class MockPropertyDetailRepository implements PropertyDetailRepository {
         PropertyAmenity(icon: AmenityIcon.balcony, title: '3 South-facing Balconies'),
       ],
     );
+  }
+}
+
+// NEW UPDATE (Mini Phase 3.2 - Live Firestore Property Detail synced with Owner listing & template)
+class FirebasePropertyDetailRepository implements PropertyDetailRepository {
+  final FirebaseFirestore? _firestoreOverride;
+  final MockPropertyDetailRepository _demoFallback;
+
+  FirebasePropertyDetailRepository({
+    FirebaseFirestore? firestore,
+    MockPropertyDetailRepository? demoFallback,
+  })  : _firestoreOverride = firestore,
+        _demoFallback = demoFallback ?? MockPropertyDetailRepository();
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  @override
+  Future<PropertyDetail> getPropertyDetail(String propertyId) async {
+    final snap = await _firestore.collection('properties').doc(propertyId).get();
+    if (snap.exists && snap.data() != null) {
+      return detailFromFirestoreMap(snap.id, snap.data()!);
+    }
+    return _demoFallback.getPropertyDetail(propertyId);
   }
 }

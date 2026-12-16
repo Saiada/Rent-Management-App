@@ -95,28 +95,30 @@ class _AddPropertyScreenState extends ConsumerState<AddPropertyScreen> {
       leaseLinkToken: token,
     );
 
-    await ref.read(ownerPropertiesProvider.notifier).addProperty(newProperty);
-    // NEW UPDATE (Mini Phase 2.1 Auto-Create Editable Lease Template)
+    // NEW UPDATE (Mini Phase 2.1 & 3.2 - Auto-Create & Sync Editable Lease Template to Firestore)
     final leaseMonths =
         int.tryParse(_minLease.split(' ').first) ?? 12;
     final noticeMonths =
         int.tryParse(_noticePeriod.split(' ').first) ?? 2;
-    await ref.read(ownerLeasesProvider.notifier).addTemplate(
-          OwnerLeaseTemplate(
-            id: 'tpl-${newProperty.id}',
-            propertyId: newProperty.id,
-            propertyTitle: '${newProperty.title} ${newProperty.unitLabel}',
-            propertyAddress: newProperty.address,
-            monthlyRent: newProperty.monthlyRent,
-            securityDeposit: newProperty.securityDeposit,
-            serviceCharge: newProperty.serviceCharge,
-            leaseDurationMonths: leaseMonths,
-            noticeDays: noticeMonths * 30,
-            paymentMethod: 'bKash / Bank Transfer',
-            tenantPaysUtilities: true,
-            renewalByMutualAgreement: true,
-          ),
-        );
+    final initialTemplate = OwnerLeaseTemplate(
+      id: 'tpl-${newProperty.id}',
+      propertyId: newProperty.id,
+      propertyTitle: '${newProperty.title} ${newProperty.unitLabel}',
+      propertyAddress: newProperty.address,
+      monthlyRent: newProperty.monthlyRent,
+      securityDeposit: newProperty.securityDeposit,
+      serviceCharge: newProperty.serviceCharge,
+      leaseDurationMonths: leaseMonths,
+      noticeDays: noticeMonths * 30,
+      paymentMethod: 'bKash / Bank Transfer',
+      tenantPaysUtilities: true,
+      renewalByMutualAgreement: true,
+    );
+
+    await ref
+        .read(ownerPropertiesProvider.notifier)
+        .addProperty(newProperty, template: initialTemplate);
+    await ref.read(ownerLeasesProvider.notifier).addTemplate(initialTemplate);
     if (!mounted) return;
     setState(() => _saving = false);
 
