@@ -8,6 +8,7 @@ import '../../../../core/models/auth_models.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/theme/theme_provider.dart';
+import '../../../auth/presentation/auth_widgets.dart';
 import '../../../auth/providers/auth_providers.dart';
 import '../../../ratings/providers/ratings_providers.dart';
 import '../../widgets/owner_app_bar.dart';
@@ -149,15 +150,49 @@ class OwnerAccountProfileScreen extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          user?.fullName ?? 'Property Owner',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: scheme.onSurface,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                user?.fullName ?? 'Property Owner',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            // NEW UPDATE (Feedback #1 - Edit Profile Name)
+                            IconButton(
+                              tooltip: 'Edit Name',
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(Icons.edit_outlined,
+                                  size: 17, color: scheme.onSurfaceVariant),
+                              onPressed: () async {
+                                final updated = await showEditProfileNameDialog(
+                                  context,
+                                  initialName: user?.fullName ?? '',
+                                );
+                                if (updated == null || !context.mounted) return;
+                                final err = await ref
+                                    .read(authStateProvider.notifier)
+                                    .updateProfileName(updated);
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context)
+                                  ..clearSnackBars()
+                                  ..showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        err ??
+                                            'Profile name updated to $updated.',
+                                      ),
+                                    ),
+                                  );
+                              },
+                            ),
+                          ],
                         ),
                         Text(
                           user?.email ?? '',

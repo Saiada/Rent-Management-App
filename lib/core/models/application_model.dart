@@ -121,3 +121,37 @@ class RentalApplicationModel {
         'createdAtMillis': createdAt.millisecondsSinceEpoch,
       };
 }
+
+// NEW UPDATE (Mini Phase 4.1 - Negotiation <-> Counter-Offer Communication Thread)
+class LeaseNegotiationMessage {
+  final String senderRole; // 'tenant' or 'owner'
+  final String senderName;
+  final String message;
+  final int? proposedRent;
+  final String timestampLabel;
+
+  const LeaseNegotiationMessage({
+    required this.senderRole,
+    required this.senderName,
+    required this.message,
+    this.proposedRent,
+    required this.timestampLabel,
+  });
+
+  factory LeaseNegotiationMessage.fromMap(Map<String, dynamic> map) =>
+      LeaseNegotiationMessage(
+        senderRole: map['senderRole'] as String? ?? 'tenant',
+        senderName: map['senderName'] as String? ?? '',
+        message: map['message'] as String? ?? '',
+        proposedRent: (map['proposedRent'] as num?)?.toInt(),
+        timestampLabel: map['timestampLabel'] as String? ?? '',
+      );
+
+  Map<String, dynamic> toMap() => {
+        'senderRole': senderRole,
+        'senderName': senderName,
+        'message': message,
+        'proposedRent': proposedRent,
+        'timestampLabel': timestampLabel,
+      };
+}

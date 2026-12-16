@@ -9,6 +9,8 @@ import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
 import '../../../../core/widgets/responsive.dart';
+// NEW UPDATE (Feedback #3 - Per-property Lease Review Target)
+import '../../lease_review/providers/lease_review_providers.dart';
 import '../providers/property_detail_providers.dart';
 
 class PropertyDetailScreen extends ConsumerWidget {
@@ -89,6 +91,21 @@ class PropertyDetailScreen extends ConsumerWidget {
       bottomNavigationBar: state.maybeWhen(
         data: (detail) => _BottomApplyBar(
           rentLabel: '${_taka(detail.monthlyRent)} /mo',
+          onApply: () {
+            ref.read(activeLeaseTargetProvider.notifier).state = (
+              propertyId: detail.id,
+              propertyTitle: detail.title,
+              zoneLabel: detail.address,
+              landlordName: detail.landlord.name,
+              ownerId: 'owner-rafiq',
+              monthlyRent: detail.monthlyRent.round(),
+              securityDeposit: detail.advanceDeposit.round(),
+            );
+            ref.read(negotiationStatusProvider.notifier).state =
+                NegotiationStatus.none;
+            ref.read(negotiationRequestProvider.notifier).state = null;
+            context.go(AppRoutes.leaseReview);
+          },
         ),
         orElse: () => const SizedBox.shrink(),
       ),
@@ -113,7 +130,25 @@ class PropertyDetailScreen extends ConsumerWidget {
             const SizedBox(height: 16),
             _LandlordSection(landlord: detail.landlord),
             const SizedBox(height: 16),
-            _LedgerSection(detail: detail, taka: _taka),
+            _LedgerSection(
+              detail: detail,
+              taka: _taka,
+              onReviewLease: () {
+                ref.read(activeLeaseTargetProvider.notifier).state = (
+                  propertyId: detail.id,
+                  propertyTitle: detail.title,
+                  zoneLabel: detail.address,
+                  landlordName: detail.landlord.name,
+                  ownerId: 'owner-rafiq',
+                  monthlyRent: detail.monthlyRent.round(),
+                  securityDeposit: detail.advanceDeposit.round(),
+                );
+                ref.read(negotiationStatusProvider.notifier).state =
+                    NegotiationStatus.none;
+                ref.read(negotiationRequestProvider.notifier).state = null;
+                context.go(AppRoutes.leaseReview);
+              },
+            ),
             const SizedBox(height: 16),
             _AmenitiesSection(
               amenities: detail.amenities,
@@ -560,7 +595,13 @@ class _LandlordSection extends StatelessWidget {
 class _LedgerSection extends StatelessWidget {
   final PropertyDetail detail;
   final String Function(num) taka;
-  const _LedgerSection({required this.detail, required this.taka});
+  // NEW UPDATE (Feedback #3 - Per-property Lease Review Target)
+  final VoidCallback onReviewLease;
+  const _LedgerSection({
+    required this.detail,
+    required this.taka,
+    required this.onReviewLease,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -641,7 +682,7 @@ class _LedgerSection extends StatelessWidget {
                 backgroundColor: AppColors.navy,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              onPressed: () => context.go(AppRoutes.leaseReview),
+              onPressed: onReviewLease,
               icon: const Icon(Icons.description_outlined),
               label: const Text('Review & Sign Lease'),
             ),
@@ -720,7 +761,9 @@ class _AmenitiesSection extends StatelessWidget {
 
 class _BottomApplyBar extends StatelessWidget {
   final String rentLabel;
-  const _BottomApplyBar({required this.rentLabel});
+  // NEW UPDATE (Feedback #3 - Per-property Lease Review Target)
+  final VoidCallback onApply;
+  const _BottomApplyBar({required this.rentLabel, required this.onApply});
 
   @override
   Widget build(BuildContext context) {
@@ -771,7 +814,7 @@ class _BottomApplyBar extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(
                       horizontal: 12, vertical: 14),
                 ),
-                onPressed: () => context.go(AppRoutes.leaseReview),
+                onPressed: onApply,
                 icon: const Icon(Icons.badge_outlined, size: 18),
                 label: const Text(
                   'Apply with Verified NID',

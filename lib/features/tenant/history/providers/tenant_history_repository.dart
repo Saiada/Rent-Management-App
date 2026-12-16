@@ -1,4 +1,6 @@
 import '../../../../core/constants/demo_account.dart';
+// NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
+import '../../../../core/models/application_model.dart';
 import '../../../../core/models/tenant_history_models.dart';
 
 abstract class TenantHistoryRepository {
@@ -91,6 +93,16 @@ class MockTenantHistoryRepository implements TenantHistoryRepository {
           note: 'Requested move-in after current 2-month vacate cycle',
           status: LeaseRequestStatus.pending,
           requestedMoveInMonth: 'May 2027',
+          sharePhoneBeforeApproval: false,
+          messages: [
+            LeaseNegotiationMessage(
+              senderRole: 'tenant',
+              senderName: 'Kamrul Hassan',
+              message:
+                  'Interested in moving in May 2027 after completing my current 2-month vacate notice.',
+              timestampLabel: '02 Dec 2026',
+            ),
+          ],
         ),
         RequestedLeaseItem(
           id: 'req-demo-2',
@@ -106,6 +118,24 @@ class MockTenantHistoryRepository implements TenantHistoryRepository {
           requestedMoveInMonth: 'May 2027',
           counterOfferRent: 82000,
           counterOfferNote: 'Owner counter-offer: ৳ 82,000/mo for 12 months',
+          sharePhoneBeforeApproval: false,
+          messages: [
+            LeaseNegotiationMessage(
+              senderRole: 'tenant',
+              senderName: 'Kamrul Hassan',
+              message: 'Could we agree on ৳ 80,000/mo starting May 2027?',
+              proposedRent: 80000,
+              timestampLabel: '03 Dec 2026',
+            ),
+            LeaseNegotiationMessage(
+              senderRole: 'owner',
+              senderName: 'Dr. M. Karim',
+              message:
+                  'May 2027 works well. I can accept ৳ 82,000/mo for a 12-month term.',
+              proposedRent: 82000,
+              timestampLabel: '04 Dec 2026',
+            ),
+          ],
         ),
       ],
     );

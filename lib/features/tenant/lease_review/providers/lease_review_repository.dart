@@ -1,8 +1,19 @@
 import '../../../../core/models/lease_review_models.dart';
 
+// NEW UPDATE (Feedback #3 - Per-property Lease Review Target for Multi-Lease Requests)
+typedef LeaseReviewTarget = ({
+  String propertyId,
+  String propertyTitle,
+  String zoneLabel,
+  String landlordName,
+  String ownerId,
+  int monthlyRent,
+  int securityDeposit,
+});
+
 abstract class LeaseReviewRepository {
-  Future<LeaseReviewData> getLeaseReview();
-  Future<LeaseReviewData> signAsTenant();
+  Future<LeaseReviewData> getLeaseReview({LeaseReviewTarget? target});
+  Future<LeaseReviewData> signAsTenant({LeaseReviewTarget? target});
 
   /// Tenant → owner negotiation ping. Carries tenant profile + NID
   /// reference with it (backend attaches those server-side).
@@ -10,40 +21,54 @@ abstract class LeaseReviewRepository {
 
   /// OWNER-APP actions — here as demo hooks so the full loop
   /// (request → owner edits → tenant signs → owner signs) is testable.
-  Future<LeaseReviewData> ownerEditLease();
+  Future<LeaseReviewData> ownerEditLease({LeaseReviewTarget? target});
   Future<void> ownerRejectNegotiation();
 }
 
 // TEMPORARY — swap for FirebaseLeaseReviewRepository later; change ONE
-// line in lease_review_providers.dart. The mock keeps mutable state so
-// owner edits persist across calls within the session.
+// line in lease_review_providers.dart. The mock keeps mutable state per
+// propertyId so multi-property lease applications & edits stay isolated.
 class MockLeaseReviewRepository implements LeaseReviewRepository {
-  late LeaseReviewData _current;
+  final Map<String, LeaseReviewData> _byPropertyId = {};
 
-  MockLeaseReviewRepository() {
-    _current = _build(
+  LeaseReviewData _getOrCreate(LeaseReviewTarget? target) {
+    final key = target?.propertyId ?? 'lease-demo-001';
+    return _byPropertyId[key] ??= _build(
+      id: key,
       status: LeaseReviewStatus.awaitingTenantSignature,
       ownerStatus: SignatureStatus.awaiting,
       tenantStatus: SignatureStatus.awaiting,
-      monthlyRent: 75000,
+      ownerId: target?.ownerId ?? 'owner-rafiq',
+      landlordName: target?.landlordName ?? 'Engr. Rafiqul Islam',
+      propertyTitle: target?.propertyTitle ?? 'Skyline Terrace • Apt 5C, Banani',
+      zoneLabel: target?.zoneLabel ?? 'Dhaka Zone 1213',
+      monthlyRent: target?.monthlyRent ?? 75000,
+      securityDeposit: target?.securityDeposit ?? 150000,
     );
   }
 
   LeaseReviewData _build({
+    required String id,
     required LeaseReviewStatus status,
     required SignatureStatus ownerStatus,
     required SignatureStatus tenantStatus,
+    required String ownerId,
+    required String landlordName,
+    required String propertyTitle,
+    required String zoneLabel,
     required int monthlyRent,
+    required int securityDeposit,
     String? tenantDateLabel,
   }) {
     return LeaseReviewData(
-      id: 'lease-demo-001',
+      id: id,
       status: status,
-      landlordName: 'Engr. Rafiqul Islam',
-      propertyTitle: 'Skyline Terrace • Apt 5C, Banani',
-      zoneLabel: 'Dhaka Zone 1213',
+      ownerId: ownerId,
+      landlordName: landlordName,
+      propertyTitle: propertyTitle,
+      zoneLabel: zoneLabel,
       agreedMonthlyRent: monthlyRent.toDouble(),
-      securityDeposit: 150000,
+      securityDeposit: securityDeposit.toDouble(),
       // UPDATED SECTION (Remove Escrow Wording)
       depositNote: 'Refundable Security Deposit',
       tenancyDuration: '12 Months',
@@ -114,22 +139,30 @@ class MockLeaseReviewRepository implements LeaseReviewRepository {
   }
 
   @override
-  Future<LeaseReviewData> getLeaseReview() async {
-    await Future.delayed(const Duration(milliseconds: 600));
-    return _current;
+  Future<LeaseReviewData> getLeaseReview({LeaseReviewTarget? target}) async {
+    await Future.delayed(const Duration(milliseconds: 500));
+    return _getOrCreate(target);
   }
 
   @override
-  Future<LeaseReviewData> signAsTenant() async {
+  Future<LeaseReviewData> signAsTenant({LeaseReviewTarget? target}) async {
     await Future.delayed(const Duration(milliseconds: 500));
-    _current = _build(
+    final cur = _getOrCreate(target);
+    final updated = _build(
+      id: cur.id,
       status: LeaseReviewStatus.sentToLandlord,
       ownerStatus: SignatureStatus.awaiting,
       tenantStatus: SignatureStatus.signed,
-      monthlyRent: _current.agreedMonthlyRent.toInt(),
+      ownerId: cur.ownerId,
+      landlordName: cur.landlordName,
+      propertyTitle: cur.propertyTitle,
+      zoneLabel: cur.zoneLabel,
+      monthlyRent: cur.agreedMonthlyRent.toInt(),
+      securityDeposit: cur.securityDeposit.toInt(),
       tenantDateLabel: 'TODAY',
     );
-    return _current;
+    _byPropertyId[cur.id] = updated;
+    return updated;
   }
 
   @override
@@ -140,17 +173,25 @@ class MockLeaseReviewRepository implements LeaseReviewRepository {
   }
 
   @override
-  Future<LeaseReviewData> ownerEditLease() async {
+  Future<LeaseReviewData> ownerEditLease({LeaseReviewTarget? target}) async {
     await Future.delayed(const Duration(milliseconds: 600));
     // Owner side edits the rent down 5% and sends it back to THIS tenant.
-    final newRent = (_current.agreedMonthlyRent * 0.95).round();
-    _current = _build(
+    final cur = _getOrCreate(target);
+    final newRent = (cur.agreedMonthlyRent * 0.95).round();
+    final updated = _build(
+      id: cur.id,
       status: LeaseReviewStatus.awaitingTenantSignature,
       ownerStatus: SignatureStatus.awaiting,
       tenantStatus: SignatureStatus.awaiting,
+      ownerId: cur.ownerId,
+      landlordName: cur.landlordName,
+      propertyTitle: cur.propertyTitle,
+      zoneLabel: cur.zoneLabel,
       monthlyRent: newRent,
+      securityDeposit: cur.securityDeposit.toInt(),
     );
-    return _current;
+    _byPropertyId[cur.id] = updated;
+    return updated;
   }
 
   @override

@@ -7,6 +7,8 @@ class NidInfo {
   final DateTime? dateOfBirth;
   final String frontImagePath;
   final String backImagePath;
+  // NEW UPDATE (Mini Phase 4.1 - Present Address from NID Back Side)
+  final String address;
 
   const NidInfo({
     required this.nidNumber,
@@ -15,6 +17,7 @@ class NidInfo {
     this.dateOfBirth,
     required this.frontImagePath,
     this.backImagePath = '',
+    this.address = '',
   });
 
   factory NidInfo.fromJson(Map<String, dynamic> json) => NidInfo(
@@ -27,6 +30,7 @@ class NidInfo {
                 json['dateOfBirthMillis'] as int),
         frontImagePath: json['frontImagePath'] as String? ?? '',
         backImagePath: json['backImagePath'] as String? ?? '',
+        address: json['address'] as String? ?? '',
       );
 
   Map<String, dynamic> toJson() => {
@@ -36,6 +40,7 @@ class NidInfo {
         'dateOfBirthMillis': dateOfBirth?.millisecondsSinceEpoch,
         'frontImagePath': frontImagePath,
         'backImagePath': backImagePath,
+        'address': address,
       };
 }
 

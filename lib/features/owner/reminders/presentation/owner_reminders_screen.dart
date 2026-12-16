@@ -2,8 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/routing/app_router.dart';
+// NEW UPDATE (Mini Phase 4.1 & Feedback #4 - Local + In-App Notification Reminder Trigger)
+import '../../../../core/services/notification_service.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/empty_view.dart';
+import '../../../notifications/providers/notifications_providers.dart';
 import '../providers/owner_reminders_providers.dart';
 
 class OwnerRemindersScreen extends ConsumerStatefulWidget {
@@ -24,9 +28,24 @@ class _OwnerRemindersScreenState extends ConsumerState<OwnerRemindersScreen> {
     );
     if (item == null || !mounted) return;
     ref.read(ownerRemindersProvider.notifier).addReminder(item);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Reminder added.')),
-    );
+    await ref.read(notificationServiceProvider).showReminderNotification(
+          id: DateTime.now().millisecondsSinceEpoch % 100000,
+          title: item.title,
+          body: '${item.category} • Scheduled for ${_formatDate(item.date)}',
+        );
+    // NEW UPDATE (Feedback #4 - Save reminder into App Notifications list)
+    ref.read(inAppNotificationsProvider.notifier).addNotification(
+          title: 'Reminder: ${item.title}',
+          body:
+              '${item.category} (${item.propertyLabel}) • ${_formatDate(item.date)} at ${item.timeLabel}',
+          route: AppRoutes.ownerReminders,
+        );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        const SnackBar(content: Text('Reminder added.')),
+      );
   }
 
   String _formatDate(DateTime d) => '${d.day}/${d.month}/${d.year}';
@@ -142,6 +161,9 @@ class _AddReminderDialogState extends State<_AddReminderDialog> {
   final _titleCtrl = TextEditingController();
   final _propCtrl = TextEditingController();
   String _category = 'Rent Due';
+  // NEW UPDATE (Feedback #6 - Reminder Date & Time Picker)
+  DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
+  TimeOfDay _selectedTime = const TimeOfDay(hour: 10, minute: 0);
   String? _error;
 
   @override
@@ -151,46 +173,98 @@ class _AddReminderDialogState extends State<_AddReminderDialog> {
     super.dispose();
   }
 
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime.now().subtract(const Duration(days: 1)),
+      lastDate: DateTime.now().add(const Duration(days: 365 * 3)),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedDate = picked);
+    }
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _selectedTime,
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedTime = picked);
+    }
+  }
+
+  String _formatDate(DateTime d) => '${d.day}/${d.month}/${d.year}';
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Add Reminder'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _titleCtrl,
-            decoration: InputDecoration(
-              labelText: 'Reminder Title',
-              hintText: 'e.g. Collect December Rent',
-              errorText: _error,
-              border: const OutlineInputBorder(),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _titleCtrl,
+              decoration: InputDecoration(
+                labelText: 'Reminder Title',
+                hintText: 'e.g. Collect December Rent',
+                errorText: _error,
+                border: const OutlineInputBorder(),
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: _category,
-            decoration: const InputDecoration(
-              labelText: 'Category',
-              border: OutlineInputBorder(),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _category,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Category',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                'Rent Due',
+                'Lease Expiry',
+                'Inspection',
+                'Maintenance',
+              ]
+                  .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _category = v);
+              },
             ),
-            items: const ['Rent Due', 'Lease Expiry', 'Inspection', 'Maintenance']
-                .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-                .toList(),
-            onChanged: (v) {
-              if (v != null) setState(() => _category = v);
-            },
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _propCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Property / Unit',
-              hintText: 'e.g. Palm Residency • Flat 1C',
-              border: OutlineInputBorder(),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _propCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Property / Unit',
+                hintText: 'e.g. Palm Residency • Flat 1C',
+                border: OutlineInputBorder(),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _pickDate,
+                    icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                    label: Text('Date: ${_formatDate(_selectedDate)}'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _pickTime,
+                    icon: const Icon(Icons.access_time, size: 16),
+                    label: Text(_selectedTime.format(context)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -215,8 +289,8 @@ class _AddReminderDialogState extends State<_AddReminderDialog> {
                     ? 'General Property'
                     : _propCtrl.text.trim(),
                 details: '',
-                date: DateTime.now().add(const Duration(days: 1)),
-                timeLabel: '10:00 AM',
+                date: _selectedDate,
+                timeLabel: _selectedTime.format(context),
               ),
             );
           },

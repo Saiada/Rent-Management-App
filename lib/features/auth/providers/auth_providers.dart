@@ -41,6 +41,10 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   Future<String?> saveNid(NidInfo nid) =>
       _run((repo) => repo.saveNidInfo(nid: nid));
 
+  // NEW UPDATE (Feedback #1 - Edit Profile Name)
+  Future<String?> updateProfileName(String fullName) =>
+      _run((repo) => repo.updateProfileName(fullName: fullName));
+
   Future<String?> signIn({
     required String email,
     required String password,

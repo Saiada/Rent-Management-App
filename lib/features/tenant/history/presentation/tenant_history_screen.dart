@@ -7,6 +7,7 @@ import '../../../../core/constants/formatters.dart';
 import '../../../../core/models/auth_models.dart';
 import '../../../../core/models/tenant_history_models.dart';
 import '../../../../core/routing/app_router.dart';
+import '../../../../core/services/biometric_service.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/empty_view.dart';
 import '../../../../core/widgets/error_view.dart';
@@ -907,6 +908,35 @@ class _RequestedLeasesTab extends ConsumerWidget {
       );
   }
 
+  // NEW UPDATE (Mini Phase 4.1 - Tenant Reply in Negotiation Thread & Phone Toggle)
+  Future<void> _openReplyDialog(
+    BuildContext context,
+    WidgetRef ref,
+    RequestedLeaseItem item,
+  ) async {
+    final res = await showDialog<
+        ({String message, int? proposedRent, bool sharePhone})>(
+      context: context,
+      builder: (_) => _NegotiationReplyDialog(
+        landlordName: item.landlordName,
+        initialSharePhone: item.sharePhoneBeforeApproval,
+      ),
+    );
+    if (res == null || !context.mounted) return;
+    await ref.read(tenantHistoryProvider.notifier).replyToNegotiation(
+          requestId: item.id,
+          message: res.message,
+          proposedRent: res.proposedRent,
+          sharePhone: res.sharePhone,
+        );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(content: Text('Reply sent to ${item.landlordName}.')),
+      );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
@@ -1054,7 +1084,73 @@ class _RequestedLeasesTab extends ConsumerWidget {
                         fontSize: 12,
                       ),
                     ),
-                    if (item.note != null && item.note!.isNotEmpty) ...[
+                    // NEW UPDATE (Mini Phase 4.1 - Phone Privacy Status)
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          (item.status == LeaseRequestStatus.approved ||
+                                  item.sharePhoneBeforeApproval)
+                              ? Icons.phone_enabled_outlined
+                              : Icons.lock_outline,
+                          size: 13,
+                          color: (item.status == LeaseRequestStatus.approved ||
+                                  item.sharePhoneBeforeApproval)
+                              ? AppColors.greenAccent
+                              : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            (item.status == LeaseRequestStatus.approved ||
+                                    item.sharePhoneBeforeApproval)
+                                ? 'Phone number shared with owner'
+                                : 'Phone hidden until approval — use thread to message',
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (item.messages.isNotEmpty) ...[
+                      // NEW UPDATE (Mini Phase 4.1 - Initial Communication Thread)
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.lightBlue.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Negotiation Thread (${item.messages.length})',
+                              style: TextStyle(
+                                color: scheme.onSurface,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            for (final m in item.messages)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  '${m.senderRole == 'owner' ? 'Owner' : 'You'} (${m.timestampLabel}): ${m.message}${m.proposedRent != null ? ' [৳${NumberFormat('#,##0').format(m.proposedRent)}/mo]' : ''}',
+                                  style: TextStyle(
+                                    color: scheme.onSurface,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ] else if (item.note != null && item.note!.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Container(
                         width: double.infinity,
@@ -1106,6 +1202,14 @@ class _RequestedLeasesTab extends ConsumerWidget {
                                   foregroundColor: Colors.white,
                                 ),
                                 onPressed: () async {
+                                  // UPDATED SECTION (Mini Phase 4.1 - Biometric verification on final counter-offer acceptance)
+                                  final authed = await ref
+                                      .read(biometricServiceProvider)
+                                      .authenticateForLeaseSigning(
+                                        reason:
+                                            'Scan fingerprint to confirm accepting this counter-offer',
+                                      );
+                                  if (!authed || !context.mounted) return;
                                   final blockReason = await ref
                                       .read(tenantHistoryProvider.notifier)
                                       .acceptCounterOffer(item.id);
@@ -1149,17 +1253,32 @@ class _RequestedLeasesTab extends ConsumerWidget {
                     ],
                     if (item.canCancel) ...[
                       const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.red,
-                            side: const BorderSide(color: Colors.red),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () =>
+                                  _openReplyDialog(context, ref, item),
+                              icon: const Icon(
+                                  Icons.chat_bubble_outline_rounded,
+                                  size: 16),
+                              label: const Text('Reply / Negotiate'),
+                            ),
                           ),
-                          onPressed: () => _confirmCancel(context, ref, item),
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          label: const Text('Cancel Request'),
-                        ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.red,
+                                side: const BorderSide(color: Colors.red),
+                              ),
+                              onPressed: () =>
+                                  _confirmCancel(context, ref, item),
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              label: const Text('Cancel Request'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ],
@@ -1195,6 +1314,109 @@ class _RequestedLeasesTab extends ConsumerWidget {
           fontSize: 11,
         ),
       ),
+    );
+  }
+}
+
+// NEW UPDATE (Mini Phase 4.1 - StatefulWidget owns & safely disposes reply controllers)
+class _NegotiationReplyDialog extends StatefulWidget {
+  final String landlordName;
+  final bool initialSharePhone;
+
+  const _NegotiationReplyDialog({
+    required this.landlordName,
+    required this.initialSharePhone,
+  });
+
+  @override
+  State<_NegotiationReplyDialog> createState() =>
+      _NegotiationReplyDialogState();
+}
+
+class _NegotiationReplyDialogState extends State<_NegotiationReplyDialog> {
+  final _msgCtrl = TextEditingController();
+  final _rentCtrl = TextEditingController();
+  late bool _sharePhone = widget.initialSharePhone;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _msgCtrl.dispose();
+    _rentCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Reply in Negotiation Thread'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Message ${widget.landlordName} directly here while keeping your phone private unless opted in.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _rentCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Proposed Rent (BDT, optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _msgCtrl,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: 'Message to Owner',
+                errorText: _errorText,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 6),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _sharePhone,
+              onChanged: (v) => setState(() => _sharePhone = v ?? false),
+              title: const Text(
+                'Share my phone number before approval',
+                style: TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
+          onPressed: () {
+            final msg = _msgCtrl.text.trim();
+            if (msg.isEmpty) {
+              setState(() => _errorText = 'Please enter a message.');
+              return;
+            }
+            Navigator.pop(
+              context,
+              (
+                message: msg,
+                proposedRent: int.tryParse(_rentCtrl.text.trim()),
+                sharePhone: _sharePhone,
+              ),
+            );
+          },
+          child: const Text('Send Reply'),
+        ),
+      ],
     );
   }
 }

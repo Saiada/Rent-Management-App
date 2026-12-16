@@ -15,15 +15,18 @@ enum NegotiationStatus { none, requested, counterOffer, rejected }
 
 // NEW UPDATE (Request Negotiation State)
 // UPDATED SECTION (Mini Phase 2.1 - Requested Move-In Month support)
+// UPDATED SECTION (Mini Phase 4.1 - Safe Phone Sharing opt-in)
 class NegotiationRequest {
   final String message;
   final int? proposedRent;
   final String requestedMoveInMonth;
+  final bool sharePhoneBeforeApproval;
 
   const NegotiationRequest({
     required this.message,
     this.proposedRent,
     this.requestedMoveInMonth = 'Immediate',
+    this.sharePhoneBeforeApproval = false,
   });
 }
 
@@ -34,6 +37,10 @@ final negotiationStatusProvider =
 final negotiationRequestProvider =
     StateProvider<NegotiationRequest?>((ref) => null);
 
+// NEW UPDATE (Feedback #3 - Active Property Target for Multi-Lease Requests)
+final activeLeaseTargetProvider =
+    StateProvider<LeaseReviewTarget?>((ref) => null);
+
 final leaseReviewProvider =
     AsyncNotifierProvider<LeaseReviewNotifier, LeaseReviewData>(
   LeaseReviewNotifier.new,
@@ -43,20 +50,27 @@ class LeaseReviewNotifier extends AsyncNotifier<LeaseReviewData> {
   @override
   Future<LeaseReviewData> build() {
     final repo = ref.watch(leaseReviewRepositoryProvider);
-    return repo.getLeaseReview();
+    final target = ref.watch(activeLeaseTargetProvider);
+    return repo.getLeaseReview(target: target);
   }
 
   Future<void> refresh() async {
+    final target = ref.read(activeLeaseTargetProvider);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() {
-      return ref.read(leaseReviewRepositoryProvider).getLeaseReview();
+      return ref
+          .read(leaseReviewRepositoryProvider)
+          .getLeaseReview(target: target);
     });
   }
 
   Future<void> signAsTenant() async {
+    final target = ref.read(activeLeaseTargetProvider);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() {
-      return ref.read(leaseReviewRepositoryProvider).signAsTenant();
+      return ref
+          .read(leaseReviewRepositoryProvider)
+          .signAsTenant(target: target);
     });
     if (!state.hasError) {
       ref.read(negotiationStatusProvider.notifier).state =
@@ -67,11 +81,13 @@ class LeaseReviewNotifier extends AsyncNotifier<LeaseReviewData> {
 
   // UPDATED SECTION (Request Negotiation Input Support)
   // UPDATED SECTION (Mini Phase 2.1 - Requested Move-In Month)
+  // UPDATED SECTION (Mini Phase 4.1 - Safe Phone Sharing)
   /// Tenant asks to negotiate with an explicit message, optional proposed rent, and requested move-in month.
   Future<void> requestNegotiation({
     required String message,
     int? proposedRent,
     String requestedMoveInMonth = 'Immediate',
+    bool sharePhoneBeforeApproval = false,
   }) async {
     await AsyncValue.guard(() {
       return ref.read(leaseReviewRepositoryProvider).requestNegotiation();
@@ -80,6 +96,7 @@ class LeaseReviewNotifier extends AsyncNotifier<LeaseReviewData> {
       message: message,
       proposedRent: proposedRent,
       requestedMoveInMonth: requestedMoveInMonth,
+      sharePhoneBeforeApproval: sharePhoneBeforeApproval,
     );
     ref.read(negotiationStatusProvider.notifier).state =
         NegotiationStatus.requested;
@@ -87,9 +104,12 @@ class LeaseReviewNotifier extends AsyncNotifier<LeaseReviewData> {
 
   /// DEMO ONLY — stands in for the owner app choosing "Edit lease".
   Future<void> ownerEditLeaseDemo() async {
+    final target = ref.read(activeLeaseTargetProvider);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() {
-      return ref.read(leaseReviewRepositoryProvider).ownerEditLease();
+      return ref
+          .read(leaseReviewRepositoryProvider)
+          .ownerEditLease(target: target);
     });
     if (!state.hasError) {
       ref.read(negotiationStatusProvider.notifier).state =

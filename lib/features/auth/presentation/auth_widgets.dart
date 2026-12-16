@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/models/auth_models.dart';
-import '../../../core/routing/app_router.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/widgets/app_logo.dart';
 
@@ -376,6 +375,73 @@ class AuthFooterLink extends StatelessWidget {
                   color: AppColors.lightBlue,
                   fontWeight: FontWeight.bold,
                   fontSize: 13)),
+        ),
+      ],
+    );
+  }
+}
+
+// NEW UPDATE (Feedback #1 - Shared Edit Profile Name Dialog)
+Future<String?> showEditProfileNameDialog(
+  BuildContext context, {
+  required String initialName,
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (_) => _EditProfileNameDialog(initialName: initialName),
+  );
+}
+
+class _EditProfileNameDialog extends StatefulWidget {
+  final String initialName;
+  const _EditProfileNameDialog({required this.initialName});
+
+  @override
+  State<_EditProfileNameDialog> createState() => _EditProfileNameDialogState();
+}
+
+class _EditProfileNameDialogState extends State<_EditProfileNameDialog> {
+  late final TextEditingController _nameCtrl =
+      TextEditingController(text: widget.initialName);
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit Display Name'),
+      content: TextField(
+        controller: _nameCtrl,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        decoration: InputDecoration(
+          labelText: 'Full Name',
+          hintText: 'Enter your full name',
+          errorText: _errorText,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
+          onPressed: () {
+            final name = _nameCtrl.text.trim();
+            if (name.isEmpty) {
+              setState(() => _errorText = 'Full name is required.');
+              return;
+            }
+            Navigator.pop(context, name);
+          },
+          child: const Text('Save'),
         ),
       ],
     );

@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+// NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
+import '../../../../core/models/application_model.dart';
 import '../../../../core/models/tenant_history_models.dart';
 import '../../../auth/providers/auth_providers.dart';
 import 'tenant_history_repository.dart';
@@ -26,6 +28,10 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   // NEW UPDATE (Mini Phase 2.1 - Vacate Notice & Counter-Offer acceptance)
   final Map<String, bool> _vacateNoticeByTenant = {};
   final Map<String, Set<String>> _acceptedCounterByTenant = {};
+  // NEW UPDATE (Mini Phase 4.1 - Negotiation Reply Thread & Phone Opt-In)
+  final Map<String, Map<String, List<LeaseNegotiationMessage>>>
+      _extraMessagesByTenant = {};
+  final Map<String, Map<String, bool>> _sharePhoneOverrideByTenant = {};
 
   TenantHistoryData _applySessionChanges(
     String tenantId,
@@ -36,6 +42,8 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final cancelled = _cancelledByTenant[tenantId] ?? const <String>{};
     final acceptedCounter =
         _acceptedCounterByTenant[tenantId] ?? const <String>{};
+    final extraMsgs = _extraMessagesByTenant[tenantId] ?? const {};
+    final phoneOverrides = _sharePhoneOverrideByTenant[tenantId] ?? const {};
     final vacateSubmitted =
         _vacateNoticeByTenant[tenantId] ?? base.vacateNoticeSubmitted;
     final combined = [
@@ -43,17 +51,36 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
       ...base.requestedLeases.where((e) => !addedIds.contains(e.id)),
     ];
     final updated = combined.map((item) {
+      final appendedMsgs = extraMsgs[item.id] ?? const <LeaseNegotiationMessage>[];
+      final mergedMsgs = appendedMsgs.isEmpty
+          ? item.messages
+          : [...item.messages, ...appendedMsgs];
+      final sharePhone =
+          phoneOverrides[item.id] ?? item.sharePhoneBeforeApproval;
+      final baseWithThread = appendedMsgs.isEmpty &&
+              !phoneOverrides.containsKey(item.id)
+          ? item
+          : item.copyWith(
+              messages: mergedMsgs,
+              sharePhoneBeforeApproval: sharePhone,
+              status: appendedMsgs.isNotEmpty
+                  ? LeaseRequestStatus.negotiating
+                  : item.status,
+              note: appendedMsgs.isNotEmpty
+                  ? appendedMsgs.last.message
+                  : item.note,
+            );
       if (cancelled.contains(item.id)) {
-        return item.copyWith(status: LeaseRequestStatus.cancelled);
+        return baseWithThread.copyWith(status: LeaseRequestStatus.cancelled);
       }
       if (acceptedCounter.contains(item.id)) {
-        return item.copyWith(
+        return baseWithThread.copyWith(
           status: LeaseRequestStatus.approved,
           note:
               'Counter-offer accepted (${item.counterOfferNote ?? 'Updated terms'}) • Move-in: ${item.requestedMoveInMonth}',
         );
       }
-      return item;
+      return baseWithThread;
     }).toList();
     return base.copyWith(
       requestedLeases: updated,
@@ -119,5 +146,33 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
         .add(requestId);
     state = AsyncData(_applySessionChanges(tenantId, current));
     return null;
+  }
+
+  // NEW UPDATE (Mini Phase 4.1 — Reply in Negotiation Thread & Safe Phone Toggle)
+  Future<void> replyToNegotiation({
+    required String requestId,
+    required String message,
+    int? proposedRent,
+    bool? sharePhone,
+  }) async {
+    final user = ref.read(authStateProvider).value?.user;
+    final tenantId = user?.id ?? 'tenant-demo-001';
+    final tenantName = user?.fullName ?? 'Tenant';
+    final current = state.valueOrNull ?? await future;
+    final msgMap = _extraMessagesByTenant.putIfAbsent(tenantId, () => {});
+    msgMap.putIfAbsent(requestId, () => []).add(
+          LeaseNegotiationMessage(
+            senderRole: 'tenant',
+            senderName: tenantName,
+            message: message,
+            proposedRent: proposedRent,
+            timestampLabel: 'Just now',
+          ),
+        );
+    if (sharePhone != null) {
+      _sharePhoneOverrideByTenant.putIfAbsent(tenantId, () => {})[requestId] =
+          sharePhone;
+    }
+    state = AsyncData(_applySessionChanges(tenantId, current));
   }
 }

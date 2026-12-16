@@ -607,6 +607,7 @@ class _PropertyCard extends ConsumerWidget {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
+                    key: ValueKey('view_property_${property.id}'),
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.navy,
                       padding: const EdgeInsets.symmetric(vertical: 14),

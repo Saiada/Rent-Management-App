@@ -103,6 +103,7 @@ void main() {
 
     await tapButton(tester, find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
+    expect(find.textContaining('Date: '), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Reminder Title'),
       'Renew Insurance',
@@ -111,6 +112,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Renew Insurance'), findsOneWidget);
 
+    await tapButton(tester, find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+
+    // Reminder is also saved into App Notifications
+    await tapButton(tester, find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reminder: Renew Insurance'), findsOneWidget);
     await tapButton(tester, find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
 
@@ -276,6 +284,10 @@ void main() {
     expect(find.text('Notice Period'), findsOneWidget);
     expect(find.text('Preferred Payment Method'), findsOneWidget);
     await tester.enterText(
+      find.widgetWithText(TextField, 'Default Monthly Rent (BDT)'),
+      '32000',
+    );
+    await tester.enterText(
       find.widgetWithText(TextField, 'Service Charge (BDT)'),
       '3000',
     );
@@ -283,6 +295,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Lease template updated.'), findsOneWidget);
     expect(find.textContaining('Service: ৳ 3,000'), findsOneWidget);
+
+    // Verify template edit synced to vacant Palm Residency property in Properties tab
+    await tapButton(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Properties'),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    await tester.scrollUntilVisible(
+      find.textContaining('32,000'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('32,000'), findsAtLeastNWidgets(1));
+    await tapButton(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Leases'),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 1));
 
     // Switch to Requests (Applications) tab -> check clickable Tenant Profile & One Active Lease Rule
     await tester.scrollUntilVisible(
@@ -295,6 +331,11 @@ void main() {
     expect(find.text('Farhan Ahmed • Financial Analyst • ★ 4.9'), findsOneWidget);
     expect(find.textContaining('Move-in: February 2027'), findsOneWidget);
     expect(find.textContaining('Vacate Notice Submitted'), findsOneWidget);
+    expect(
+      find.text('Phone: Hidden until lease approval (use Counter-Offer to message)'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Communication Thread'), findsAtLeastNWidgets(1));
 
     // Clickable Tenant Profile directly from request without typing NID
     await tapButton(tester, find.text('View Tenant Profile').first);
@@ -313,6 +354,7 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.textContaining('No Vacate Notice'), findsOneWidget);
+    expect(find.text('Phone: +8801611223344'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Approve').last,
       300,
@@ -341,6 +383,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Approved'), findsOneWidget);
+    expect(find.text('Phone: +8801911223344'), findsOneWidget);
 
     // Payments Verification -> View Uploaded Proof preview + Confirm first pending payment
     await tapButton(

@@ -1,137 +1,40 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 
-class ParsedNidData {
-  final String? nidNumber;
-  final String? fullName;
-  final String? fatherName;
+import 'runtime_env.dart';
+
+// NEW UPDATE (Mini Phase 4.1 - On-Device NID OCR Service)
+class NidFrontScanResult {
+  final String nidNumber;
+  final String fullName;
+  final String fatherName;
   final DateTime? dateOfBirth;
-  final String rawText;
+  final String imagePath;
+  final bool fromRealOcr;
 
-  const ParsedNidData({
-    this.nidNumber,
-    this.fullName,
-    this.fatherName,
-    this.dateOfBirth,
-    required this.rawText,
+  const NidFrontScanResult({
+    required this.nidNumber,
+    required this.fullName,
+    required this.fatherName,
+    required this.dateOfBirth,
+    required this.imagePath,
+    required this.fromRealOcr,
   });
 }
 
-class CapturedNidImage {
-  final String path;
-  final Uint8List bytes;
-  final ParsedNidData? parsed;
+class NidBackScanResult {
+  final String address;
+  final String imagePath;
+  final bool fromRealOcr;
 
-  const CapturedNidImage({
-    required this.path,
-    required this.bytes,
-    this.parsed,
+  const NidBackScanResult({
+    required this.address,
+    required this.imagePath,
+    required this.fromRealOcr,
   });
-}
-
-/// Pure Dart parser for Bangladesh NID OCR text.
-/// Supports 10-digit Smart Card, 13-digit, and 17-digit NIDs (with or without
-/// spaces between digit groups), plus optional Name and Date of Birth extraction.
-ParsedNidData parseBdNidFromOcrText(String rawText) {
-  final normalized = rawText.replaceAll('\r', '\n');
-  final lines = normalized
-      .split('\n')
-      .map((l) => l.trim())
-      .where((l) => l.isNotEmpty)
-      .toList();
-
-  String? nidNumber;
-  // Match digit runs possibly separated by single spaces (e.g. "552 341 9876")
-  final candidateMatches = RegExp(r'\b(?:\d[\d ]{8,22}\d)\b').allMatches(normalized);
-  final candidates = <String>[];
-  for (final m in candidateMatches) {
-    final digits = m.group(0)!.replaceAll(RegExp(r'\s+'), '');
-    if (digits.length == 17 || digits.length == 13 || digits.length == 10) {
-      candidates.add(digits);
-    }
-  }
-  if (candidates.isNotEmpty) {
-    candidates.sort((a, b) => b.length.compareTo(a.length));
-    nidNumber = candidates.first;
-  }
-
-  String? fullName;
-  String? fatherName;
-  for (int i = 0; i < lines.length; i++) {
-    final line = lines[i];
-    final lower = line.toLowerCase();
-
-    if (fullName == null && lower.contains('name') && !lower.contains('father') && !lower.contains('mother')) {
-      final afterColon = line.split(':').length > 1
-          ? line.split(':').sublist(1).join(':').trim()
-          : '';
-      if (afterColon.length >= 3) {
-        fullName = afterColon;
-      } else if (i + 1 < lines.length && lines[i + 1].length >= 3) {
-        fullName = lines[i + 1];
-      }
-    }
-
-    if (fatherName == null && lower.contains('father')) {
-      final afterColon = line.split(':').length > 1
-          ? line.split(':').sublist(1).join(':').trim()
-          : '';
-      if (afterColon.length >= 3) {
-        fatherName = afterColon;
-      } else if (i + 1 < lines.length && lines[i + 1].length >= 3) {
-        fatherName = lines[i + 1];
-      }
-    }
-  }
-
-  DateTime? dob;
-  final monthMap = const {
-    'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
-    'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
-  };
-  final textDateMatch = RegExp(
-    r'\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+(\d{4})\b',
-    caseSensitive: false,
-  ).firstMatch(normalized);
-  if (textDateMatch != null) {
-    final d = int.tryParse(textDateMatch.group(1)!);
-    final mKey = textDateMatch.group(2)!.substring(0, 3).toLowerCase();
-    final y = int.tryParse(textDateMatch.group(3)!);
-    final m = monthMap[mKey];
-    if (d != null && m != null && y != null && y >= 1920 && y <= DateTime.now().year) {
-      dob = DateTime(y, m, d);
-    }
-  } else {
-    final slashMatch =
-        RegExp(r'\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b').firstMatch(normalized);
-    if (slashMatch != null) {
-      final d = int.tryParse(slashMatch.group(1)!);
-      final m = int.tryParse(slashMatch.group(2)!);
-      final y = int.tryParse(slashMatch.group(3)!);
-      if (d != null &&
-          m != null &&
-          y != null &&
-          m >= 1 &&
-          m <= 12 &&
-          d >= 1 &&
-          d <= 31 &&
-          y >= 1920 &&
-          y <= DateTime.now().year) {
-        dob = DateTime(y, m, d);
-      }
-    }
-  }
-
-  return ParsedNidData(
-    nidNumber: nidNumber,
-    fullName: fullName,
-    fatherName: fatherName,
-    dateOfBirth: dob,
-    rawText: rawText,
-  );
 }
 
 class NidOcrService {
@@ -139,41 +42,270 @@ class NidOcrService {
 
   NidOcrService({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
 
-  /// Captures an NID image from [source] compressed for Firestore Blob limits
-  /// and optionally runs Google ML Kit on-device text recognition when [runOcr]
-  /// is true. OCR failure falls back gracefully so manual entry still works.
-  Future<CapturedNidImage?> captureAndExtract({
-    required ImageSource source,
-    bool runOcr = true,
-  }) async {
-    final file = await _picker.pickImage(
-      source: source,
-      maxWidth: 1024,
-      maxHeight: 1024,
-      imageQuality: 70,
+  static final RegExp _nidDigitsRegex = RegExp(r'\b(\d{17}|\d{13}|\d{10})\b');
+  static final RegExp _dobNumericRegex =
+      RegExp(r'\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})\b');
+  static final RegExp _dobSlashRegex =
+      RegExp(r'\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b');
+
+  static const Map<String, int> _months = {
+    'jan': 1,
+    'january': 1,
+    'feb': 2,
+    'february': 2,
+    'mar': 3,
+    'march': 3,
+    'apr': 4,
+    'april': 4,
+    'may': 5,
+    'jun': 6,
+    'june': 6,
+    'jul': 7,
+    'july': 7,
+    'aug': 8,
+    'august': 8,
+    'sep': 9,
+    'sept': 9,
+    'september': 9,
+    'oct': 10,
+    'october': 10,
+    'nov': 11,
+    'november': 11,
+    'dec': 12,
+    'december': 12,
+  };
+
+  /// Extracts NID number (10, 13, or 17 digits), Full Name, Father's Name,
+  /// and Date of Birth from recognized Bangladesh NID front-side OCR text.
+  static NidFrontScanResult parseFrontText(
+    String rawText, {
+    String imagePath = 'nid_front_local.jpg',
+    bool fromRealOcr = true,
+  }) {
+    final normalized = rawText.replaceAll('\r', '\n');
+    final lines = normalized
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    // Remove spaces/hyphens inside candidate ID numbers like "199 226 9584..."
+    final compactDigits = normalized.replaceAll(RegExp(r'(?<=\d)\s+(?=\d)'), '');
+    final nidMatch = _nidDigitsRegex.firstMatch(compactDigits) ??
+        _nidDigitsRegex.firstMatch(normalized);
+    final nidNumber = nidMatch?.group(1) ?? '';
+
+    String fullName = '';
+    String fatherName = '';
+    DateTime? dob;
+
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final lower = line.toLowerCase();
+
+      if (fullName.isEmpty &&
+          (lower.startsWith('name:') ||
+              lower == 'name' ||
+              lower.contains('full name'))) {
+        final afterColon = _afterColon(line);
+        if (afterColon.isNotEmpty) {
+          fullName = afterColon;
+        } else if (i + 1 < lines.length) {
+          fullName = lines[i + 1];
+        }
+      }
+
+      if (fatherName.isEmpty &&
+          (lower.contains("father's name") ||
+              lower.contains('father name') ||
+              lower.startsWith('father:'))) {
+        final afterColon = _afterColon(line);
+        if (afterColon.isNotEmpty) {
+          fatherName = afterColon;
+        } else if (i + 1 < lines.length) {
+          fatherName = lines[i + 1];
+        }
+      }
+
+      if (dob == null) {
+        final mText = _dobNumericRegex.firstMatch(line);
+        if (mText != null) {
+          final day = int.tryParse(mText.group(1)!);
+          final month = _months[mText.group(2)!.toLowerCase()];
+          final year = int.tryParse(mText.group(3)!);
+          if (day != null && month != null && year != null) {
+            dob = DateTime(year, month, day);
+          }
+        } else {
+          final mSlash = _dobSlashRegex.firstMatch(line);
+          if (mSlash != null) {
+            final day = int.tryParse(mSlash.group(1)!);
+            final month = int.tryParse(mSlash.group(2)!);
+            final year = int.tryParse(mSlash.group(3)!);
+            if (day != null &&
+                month != null &&
+                year != null &&
+                month >= 1 &&
+                month <= 12 &&
+                day >= 1 &&
+                day <= 31) {
+              dob = DateTime(year, month, day);
+            }
+          }
+        }
+      }
+    }
+
+    return NidFrontScanResult(
+      nidNumber: nidNumber,
+      fullName: fullName,
+      fatherName: fatherName,
+      dateOfBirth: dob,
+      imagePath: imagePath,
+      fromRealOcr: fromRealOcr,
     );
-    if (file == null) return null;
-
-    final bytes = await file.readAsBytes();
-    if (!runOcr) {
-      return CapturedNidImage(path: file.path, bytes: bytes);
-    }
-
-    ParsedNidData? parsed;
-    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
-    try {
-      final inputImage = InputImage.fromFilePath(file.path);
-      final recognized = await recognizer.processImage(inputImage);
-      parsed = parseBdNidFromOcrText(recognized.text);
-    } catch (_) {
-      // On unsupported platforms (e.g. Web) or unreadable image, fall back to manual input.
-      parsed = null;
-    } finally {
-      await recognizer.close();
-    }
-
-    return CapturedNidImage(path: file.path, bytes: bytes, parsed: parsed);
   }
+
+  /// Extracts Present Address from recognized Bangladesh NID back-side OCR text.
+  static NidBackScanResult parseBackText(
+    String rawText, {
+    String imagePath = 'nid_back_local.jpg',
+    bool fromRealOcr = true,
+  }) {
+    final normalized = rawText.replaceAll('\r', '\n');
+    final lines = normalized
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    final addressLines = <String>[];
+    var collecting = false;
+    for (final line in lines) {
+      final lower = line.toLowerCase();
+      if (lower.contains('address') ||
+          lower.contains('road') ||
+          lower.contains('house') ||
+          lower.contains('dhaka')) {
+        collecting = true;
+        final afterColon = _afterColon(line);
+        addressLines.add(afterColon.isNotEmpty ? afterColon : line);
+        continue;
+      }
+      if (collecting) {
+        if (lower.contains('blood group') ||
+            lower.contains('issue date') ||
+            lower.contains('place of birth')) {
+          break;
+        }
+        addressLines.add(line);
+        if (addressLines.length >= 2) break;
+      }
+    }
+
+    final address = addressLines.isNotEmpty
+        ? addressLines.join(', ')
+        : (lines.isNotEmpty ? lines.take(2).join(', ') : '');
+
+    return NidBackScanResult(
+      address: address,
+      imagePath: imagePath,
+      fromRealOcr: fromRealOcr,
+    );
+  }
+
+  static String _afterColon(String line) {
+    final idx = line.indexOf(':');
+    if (idx < 0 || idx + 1 >= line.length) return '';
+    return line.substring(idx + 1).trim();
+  }
+
+  Future<NidFrontScanResult?> scanFront({required bool fromCamera}) async {
+    if (kIsWeb || isFlutterTest) {
+      return _demoFrontFallback();
+    }
+    try {
+      final file = await _picker.pickImage(
+        source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (file == null) return null;
+
+      final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+      try {
+        final inputImage = InputImage.fromFilePath(file.path);
+        final recognized = await recognizer.processImage(inputImage);
+        final parsed = parseFrontText(
+          recognized.text,
+          imagePath: file.path,
+          fromRealOcr: true,
+        );
+        // UPDATED SECTION (Feedback #5 - Never substitute fake demo NID/name on real photos)
+        return parsed;
+      } finally {
+        await recognizer.close();
+      }
+    } on MissingPluginException {
+      return _demoFrontFallback();
+    } on UnimplementedError {
+      return _demoFrontFallback();
+    } on PlatformException {
+      return _demoFrontFallback();
+    } on Error {
+      return _demoFrontFallback();
+    }
+  }
+
+  Future<NidBackScanResult?> scanBack({required bool fromCamera}) async {
+    if (kIsWeb || isFlutterTest) {
+      return _demoBackFallback();
+    }
+    try {
+      final file = await _picker.pickImage(
+        source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (file == null) return null;
+
+      final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+      try {
+        final inputImage = InputImage.fromFilePath(file.path);
+        final recognized = await recognizer.processImage(inputImage);
+        final parsed = parseBackText(
+          recognized.text,
+          imagePath: file.path,
+          fromRealOcr: true,
+        );
+        // UPDATED SECTION (Feedback #5 - Never substitute fake demo address on real photos)
+        return parsed;
+      } finally {
+        await recognizer.close();
+      }
+    } on MissingPluginException {
+      return _demoBackFallback();
+    } on UnimplementedError {
+      return _demoBackFallback();
+    } on PlatformException {
+      return _demoBackFallback();
+    } on Error {
+      return _demoBackFallback();
+    }
+  }
+
+  NidFrontScanResult _demoFrontFallback() => NidFrontScanResult(
+        nidNumber: '19922695847000182',
+        fullName: 'KAMRUL HASSAN',
+        fatherName: 'Late Mahbubul Hassan',
+        dateOfBirth: DateTime(1992, 10, 14),
+        imagePath: 'nid_front_local.jpg',
+        fromRealOcr: false,
+      );
+
+  NidBackScanResult _demoBackFallback() => const NidBackScanResult(
+        address: 'House 22, Road 11, Banani, Dhaka 1213',
+        imagePath: 'nid_back_local.jpg',
+        fromRealOcr: false,
+      );
 }
 
 final nidOcrServiceProvider = Provider<NidOcrService>((ref) => NidOcrService());

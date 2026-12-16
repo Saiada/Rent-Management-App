@@ -1,3 +1,6 @@
+// NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
+import 'application_model.dart';
+
 enum OwnerApplicationStatus { pending, negotiating, approved, rejected }
 
 enum OwnerPaymentStatus { pending, confirmed, rejected }
@@ -53,12 +56,17 @@ class OwnerPropertyItem {
 
   String get leaseDeepLink => 'rentley://lease/$leaseLinkToken';
 
+  // UPDATED SECTION (Feedback #7 - Template-to-Property Sync)
   OwnerPropertyItem copyWith({
     bool? occupied,
     String? tenantName,
     double? tenantRating,
     String? statusNote,
     int? monthlyRent,
+    int? securityDeposit,
+    int? serviceCharge,
+    String? minLeaseDuration,
+    String? noticePeriod,
   }) =>
       OwnerPropertyItem(
         id: id,
@@ -71,11 +79,11 @@ class OwnerPropertyItem {
         balconies: balconies,
         sqft: sqft,
         monthlyRent: monthlyRent ?? this.monthlyRent,
-        securityDeposit: securityDeposit,
-        serviceCharge: serviceCharge,
+        securityDeposit: securityDeposit ?? this.securityDeposit,
+        serviceCharge: serviceCharge ?? this.serviceCharge,
         amenities: amenities,
-        minLeaseDuration: minLeaseDuration,
-        noticePeriod: noticePeriod,
+        minLeaseDuration: minLeaseDuration ?? this.minLeaseDuration,
+        noticePeriod: noticePeriod ?? this.noticePeriod,
         tenantPreference: tenantPreference,
         houseRules: houseRules,
         occupied: occupied ?? this.occupied,
@@ -109,6 +117,9 @@ class OwnerApplicationItem {
   final bool hasCurrentActiveLease;
   final String? currentLeaseEndLabel;
   final bool vacateNoticeSubmitted;
+  // NEW UPDATE (Mini Phase 4.1 - Phone Privacy & Communication Thread)
+  final bool sharePhoneBeforeApproval;
+  final List<LeaseNegotiationMessage> messages;
 
   const OwnerApplicationItem({
     required this.id,
@@ -132,6 +143,8 @@ class OwnerApplicationItem {
     this.hasCurrentActiveLease = false,
     this.currentLeaseEndLabel,
     this.vacateNoticeSubmitted = false,
+    this.sharePhoneBeforeApproval = false,
+    this.messages = const [],
   });
 
   bool get canActivateNow => !hasCurrentActiveLease || vacateNoticeSubmitted;
@@ -142,6 +155,8 @@ class OwnerApplicationItem {
     int? proposedRent,
     String? negotiationNote,
     OwnerApplicationStatus? status,
+    bool? sharePhoneBeforeApproval,
+    List<LeaseNegotiationMessage>? messages,
   }) =>
       OwnerApplicationItem(
         id: id,
@@ -165,6 +180,9 @@ class OwnerApplicationItem {
         hasCurrentActiveLease: hasCurrentActiveLease,
         currentLeaseEndLabel: currentLeaseEndLabel,
         vacateNoticeSubmitted: vacateNoticeSubmitted,
+        sharePhoneBeforeApproval:
+            sharePhoneBeforeApproval ?? this.sharePhoneBeforeApproval,
+        messages: messages ?? this.messages,
       );
 }
 

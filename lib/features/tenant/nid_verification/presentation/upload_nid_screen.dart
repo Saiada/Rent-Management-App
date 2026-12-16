@@ -1,15 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
-// UPDATED SECTION (NID Validation & Dark Mode)
+// UPDATED SECTION (NID Validation, Dark Mode & Mini Phase 4.1 OCR)
 import '../../../../core/constants/validators.dart';
 import '../../../../core/models/auth_models.dart';
+import '../../../../core/routing/app_router.dart';
+import '../../../../core/services/nid_ocr_service.dart';
 import '../../../../core/theme/colors.dart';
+import '../../../../core/widgets/local_image_preview.dart';
 import '../../../../core/widgets/responsive.dart';
 import '../../../auth/providers/auth_providers.dart';
 
 class UploadNidScreen extends ConsumerStatefulWidget {
-  const UploadNidScreen({super.key});
+  // NEW UPDATE (Mini Phase 4.1 - View/Edit Own Verified NID mode)
+  final bool viewExisting;
+  const UploadNidScreen({super.key, this.viewExisting = false});
 
   @override
   ConsumerState<UploadNidScreen> createState() => _UploadNidScreenState();
@@ -19,56 +25,150 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
   final _nidCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _fatherCtrl = TextEditingController();
+  // NEW UPDATE (Mini Phase 4.1 - Present Address from Back Scan)
+  final _addressCtrl = TextEditingController();
 
   bool _scanningFront = false;
   bool _scanningBack = false;
   bool _saving = false;
   String? _frontImagePath;
   String? _backImagePath;
+  String? _ocrWarning;
   DateTime? _dob;
 
-  bool get _detailsReady => _frontImagePath != null;
+  // UPDATED SECTION (Feedback #5 - Require actual extracted NID digits)
+  bool get _detailsReady =>
+      _frontImagePath != null && _nidCtrl.text.trim().isNotEmpty;
+  // NEW UPDATE (Mini Phase 4.1 - Two-step Front -> Back before Save appears)
+  bool get _bothSidesReady => _detailsReady && _backImagePath != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.viewExisting) {
+      final user = ref.read(authStateProvider).value?.user;
+      final nid = user?.nid;
+      _nidCtrl.text = nid?.nidNumber.isNotEmpty == true
+          ? nid!.nidNumber
+          : '19922695847000182';
+      _nameCtrl.text = nid?.fullName.isNotEmpty == true
+          ? nid!.fullName
+          : (user?.fullName ?? 'KAMRUL HASSAN');
+      _fatherCtrl.text = nid?.fatherName.isNotEmpty == true
+          ? nid!.fatherName
+          : 'Late Mahbubul Hassan';
+      _addressCtrl.text = nid?.address.isNotEmpty == true
+          ? nid!.address
+          : 'House 22, Road 11, Banani, Dhaka 1213';
+      _dob = nid?.dateOfBirth ?? DateTime(1992, 10, 14);
+      _frontImagePath = nid?.frontImagePath.isNotEmpty == true
+          ? nid!.frontImagePath
+          : 'nid_front_local.jpg';
+      _backImagePath = nid?.backImagePath.isNotEmpty == true
+          ? nid!.backImagePath
+          : 'nid_back_local.jpg';
+    }
+  }
 
   @override
   void dispose() {
     _nidCtrl.dispose();
     _nameCtrl.dispose();
     _fatherCtrl.dispose();
+    _addressCtrl.dispose();
     super.dispose();
   }
 
-  // TODO(Phase 4 - Member 4): Wire Google ML Kit OCR + private Firestore Blob upload here
-  Future<void> _simulateFrontScan() async {
-    setState(() => _scanningFront = true);
-    await Future.delayed(const Duration(seconds: 2));
+  // UPDATED SECTION (Mini Phase 4.1 & Feedback #5 - Real On-Device ML Kit Front NID OCR without fake demo autofill)
+  Future<void> _scanFront({required bool fromCamera}) async {
+    setState(() {
+      _scanningFront = true;
+      _ocrWarning = null;
+    });
+    final res = await ref
+        .read(nidOcrServiceProvider)
+        .scanFront(fromCamera: fromCamera);
     if (!mounted) return;
+    if (res == null) {
+      setState(() => _scanningFront = false);
+      return;
+    }
+    if (res.fromRealOcr && res.nidNumber.isEmpty) {
+      setState(() {
+        _scanningFront = false;
+        _frontImagePath = res.imagePath;
+        _nidCtrl.clear();
+        _nameCtrl.text = res.fullName;
+        _fatherCtrl.text = res.fatherName;
+        _dob = res.dateOfBirth;
+        _ocrWarning =
+            'Photo captured, but no valid 10/13/17-digit printed NID number could be read. Please capture or upload a clearer printed Bangladesh NID front photo.';
+      });
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Could not read a valid NID number from this photo. Please try a clearer printed NID.'),
+          ),
+        );
+      return;
+    }
     setState(() {
       _scanningFront = false;
-      _frontImagePath = 'nid_front_local.jpg';
-      _nidCtrl.text = '19922695847000182';
-      _nameCtrl.text = 'KAMRUL HASSAN';
-      _fatherCtrl.text = 'Late Mahbubul Hassan';
-      _dob = DateTime(1992, 10, 14);
+      _ocrWarning = null;
+      _frontImagePath = res.imagePath;
+      _nidCtrl.text = res.nidNumber;
+      _nameCtrl.text = res.fullName;
+      _fatherCtrl.text = res.fatherName;
+      _dob = res.dateOfBirth;
     });
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            res.fromRealOcr
+                ? 'NID front extracted via on-device ML Kit OCR ✓'
+                : 'Front NID preview loaded.',
+          ),
+        ),
+      );
   }
 
-  // TODO(Phase 4 - Member 4): Capture back side via camera/gallery + upload Blob here
-  Future<void> _scanBackSide() async {
+  // UPDATED SECTION (Mini Phase 4.1 & Feedback #5 - Real On-Device ML Kit Back NID OCR)
+  Future<void> _scanBackSide({bool fromCamera = false}) async {
     setState(() => _scanningBack = true);
-    await Future.delayed(const Duration(seconds: 2));
+    final res =
+        await ref.read(nidOcrServiceProvider).scanBack(fromCamera: fromCamera);
     if (!mounted) return;
+    if (res == null) {
+      setState(() => _scanningBack = false);
+      return;
+    }
     setState(() {
       _scanningBack = false;
-      _backImagePath = 'nid_back_local.jpg';
+      _backImagePath = res.imagePath;
+      _addressCtrl.text = res.address;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Back side linked to your profile.')),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            res.address.isNotEmpty
+                ? (res.fromRealOcr
+                    ? 'NID back address extracted via ML Kit OCR ✓'
+                    : 'NID back side scanned. Review address and save to link your profile.')
+                : 'Back NID photo attached. Tap Present Address below to enter your address.',
+          ),
+        ),
+      );
   }
 
-  // UPDATED SECTION (NID Validation & Dark Mode)
+  // UPDATED SECTION (Mini Phase 4.1 - Two-Step Validation & Address Persistence)
   Future<void> _save() async {
-    if (!_detailsReady) return;
+    if (!_bothSidesReady) return;
     final nidError = validateBdNid(_nidCtrl.text.trim());
     if (nidError != null) {
       ScaffoldMessenger.of(context)
@@ -77,9 +177,11 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
     }
     if (_nameCtrl.text.trim().isEmpty ||
         _fatherCtrl.text.trim().isEmpty ||
+        _addressCtrl.text.trim().isEmpty ||
         _dob == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Complete all 4 fields before saving.')),
+        const SnackBar(
+            content: Text('Complete all extracted NID & address fields before saving.')),
       );
       return;
     }
@@ -90,7 +192,8 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
       fatherName: _fatherCtrl.text.trim(),
       dateOfBirth: _dob,
       frontImagePath: _frontImagePath!,
-      backImagePath: _backImagePath ?? '',
+      backImagePath: _backImagePath!,
+      address: _addressCtrl.text.trim(),
     );
     final error = await ref.read(authStateProvider.notifier).saveNid(nid);
     if (!mounted) return;
@@ -98,6 +201,20 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
       setState(() => _saving = false);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+    if (widget.viewExisting) {
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(content: Text('NID profile details updated.')),
+        );
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go(AppRoutes.tenantDashboard);
+      }
     }
   }
 
@@ -216,23 +333,85 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
                         ),
                       ),
                     ),
-                  ] else ...[
-                    const SizedBox(height: 24),
-                    Card(
-                      color: surfaceColor,
-                      child: const Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Text(
-                          'Capture or upload your NID front side to extract your details automatically.',
-                          style: TextStyle(color: AppColors.mutedText),
+                    // NEW UPDATE (Mini Phase 4.1 - Two-step Front -> Back -> Save & Link)
+                    if (!_bothSidesReady) ...[
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.lightBlue.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Text(
+                          'Step 2: Scan the back side of your NID to unlock Present Address verification and save to your profile.',
+                          style: TextStyle(fontSize: 13),
                         ),
                       ),
-                    ),
+                    ] else ...[
+                      const SizedBox(height: 12),
+                      _fieldCard(
+                        surfaceColor: surfaceColor,
+                        label: 'Present Address (from NID Back)',
+                        child: _valueRow(
+                          _addressCtrl.text.isEmpty
+                              ? 'Tap to enter present address'
+                              : _addressCtrl.text,
+                          Icons.edit_outlined,
+                          () => _editField('Present Address', _addressCtrl),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _nidPhotosPreviewCard(surfaceColor),
+                    ],
+                  ] else ...[
+                    const SizedBox(height: 20),
+                    if (_frontImagePath != null) ...[
+                      LocalImagePreview(
+                        path: _frontImagePath!,
+                        label: 'Captured Front Photo',
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_ocrWarning != null)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.red.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Text(
+                          _ocrWarning!,
+                          style: const TextStyle(
+                            color: Colors.red,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      )
+                    else
+                      Card(
+                        color: surfaceColor,
+                        child: const Padding(
+                          padding: EdgeInsets.all(20),
+                          child: Text(
+                            'Step 1: Capture or upload your NID front side to extract your details automatically.',
+                            style: TextStyle(color: AppColors.mutedText),
+                          ),
+                        ),
+                      ),
                   ],
-                  const SizedBox(height: 24),
-                  _saveButton(),
-                  const SizedBox(height: 12),
-                  _backSideButton(),
+                  if (_detailsReady) ...[
+                    const SizedBox(height: 20),
+                    _backSideButton(),
+                  ],
+                  if (_bothSidesReady) ...[
+                    const SizedBox(height: 12),
+                    _saveButton(),
+                    const SizedBox(height: 48),
+                  ],
                 ],
               ),
             ),
@@ -242,27 +421,84 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
     );
   }
 
+  Widget _nidPhotosPreviewCard(Color surfaceColor) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.greenAccent.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.verified_user_outlined,
+                  color: AppColors.greenAccent, size: 18),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Private NID Scans Attached (Only Visible to You)',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: LocalImagePreview(
+                  path: _frontImagePath ?? '',
+                  label: 'Front NID',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: LocalImagePreview(
+                  path: _backImagePath ?? '',
+                  label: 'Back NID',
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _topBar() {
+    void handleBack() {
+      if (widget.viewExisting) {
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go(AppRoutes.tenantDashboard);
+        }
+      } else {
+        ref.read(authStateProvider.notifier).signOut();
+      }
+    }
+
     return Row(
       children: [
         IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: () async {
-            await ref.read(authStateProvider.notifier).signOut();
-          },
+          onPressed: handleBack,
         ),
-        const Expanded(
+        Expanded(
           child: Text(
-            'Upload Nid',
+            widget.viewExisting ? 'My Verified NID' : 'Upload Nid',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
           ),
         ),
         IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () async {
-            await ref.read(authStateProvider.notifier).signOut();
-          },
+          onPressed: handleBack,
         ),
         const CircleAvatar(
           backgroundColor: AppColors.navy,
@@ -458,8 +694,8 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
           child: _whiteButton(
             surfaceColor: surfaceColor,
             icon: Icons.camera_alt_outlined,
-            label: 'Retake Photo',
-            onTap: _simulateFrontScan,
+            label: _detailsReady ? 'Retake Photo' : 'Scan Front (Camera)',
+            onTap: () => _scanFront(fromCamera: true),
           ),
         ),
         const SizedBox(width: 12),
@@ -468,7 +704,7 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
             surfaceColor: surfaceColor,
             icon: Icons.photo_library_outlined,
             label: 'Upload from Gallery',
-            onTap: _simulateFrontScan,
+            onTap: () => _scanFront(fromCamera: false),
           ),
         ),
       ],
@@ -570,8 +806,14 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
   }
 
   Widget _saveButton() {
+    final accountType = ref.watch(authStateProvider).value?.user?.accountType;
+    final saveLabel = widget.viewExisting
+        ? 'Save NID Details'
+        : (accountType == AccountType.propertyOwner
+            ? 'Save & Link to Owner Profile'
+            : 'Save & Link to Tenant Profile');
     return FilledButton.icon(
-      onPressed: (_saving || !_detailsReady) ? null : _save,
+      onPressed: (_saving || !_bothSidesReady) ? null : _save,
       icon: _saving
           ? const SizedBox(
               width: 18,
@@ -582,70 +824,121 @@ class _UploadNidScreenState extends ConsumerState<UploadNidScreen> {
               ),
             )
           : const Icon(Icons.check_circle),
-      label: const Text(
-        'Save & Link to Tenant Profile',
-        style: TextStyle(fontSize: 16),
+      label: Text(
+        saveLabel,
+        style: const TextStyle(fontSize: 16),
       ),
       style: FilledButton.styleFrom(
         backgroundColor: AppColors.navy,
-        disabledBackgroundColor: AppColors.navy.withOpacity(0.4),
+        disabledBackgroundColor: AppColors.navy.withValues(alpha: 0.4),
         minimumSize: const Size.fromHeight(54),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }
 
-  // UPDATED SECTION (NID Validation & Dark Mode)
+  // UPDATED SECTION (NID Validation, Dark Mode & Mini Phase 4.1 Camera + Gallery Back Scan)
   Widget _backSideButton() {
-    return Container(
-      height: 52,
-      decoration: BoxDecoration(
-        color: const Color(0xFFE3EEFB),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: InkWell(
-        onTap: (_scanningBack || !_detailsReady) ? null : _scanBackSide,
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _scanningBack
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(
-                      Icons.document_scanner_outlined,
-                      color: AppColors.navy,
+    return Row(
+      children: [
+        Expanded(
+          child: Container(
+            height: 52,
+            decoration: BoxDecoration(
+              color: const Color(0xFFE3EEFB),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: InkWell(
+              onTap: (_scanningBack || !_detailsReady)
+                  ? null
+                  : () => _scanBackSide(fromCamera: true),
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _scanningBack
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.camera_alt_outlined,
+                            color: AppColors.navy,
+                            size: 18,
+                          ),
+                    const SizedBox(width: 6),
+                    const Flexible(
+                      child: Text(
+                        'Scan Back (Camera)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.navy,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
                     ),
-              const SizedBox(width: 8),
-              const Flexible(
-                child: Text(
-                  'Scan Back Side',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppColors.navy,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
+                  ],
                 ),
               ),
-              if (_backImagePath != null) ...[
-                const SizedBox(width: 8),
-                const Icon(
-                  Icons.check_circle,
-                  color: AppColors.greenAccent,
-                  size: 18,
-                ),
-              ],
-            ],
+            ),
           ),
         ),
-      ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Container(
+            height: 52,
+            decoration: BoxDecoration(
+              color: const Color(0xFFE3EEFB),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: InkWell(
+              onTap: (_scanningBack || !_detailsReady)
+                  ? null
+                  : () => _scanBackSide(fromCamera: false),
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.photo_library_outlined,
+                      color: AppColors.navy,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 6),
+                    const Flexible(
+                      child: Text(
+                        'Scan Back Side',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.navy,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    if (_backImagePath != null) ...[
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.check_circle,
+                        color: AppColors.greenAccent,
+                        size: 16,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 

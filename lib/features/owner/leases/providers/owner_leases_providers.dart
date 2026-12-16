@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/validators.dart';
+// NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
+import '../../../../core/models/application_model.dart';
 import '../../../../core/models/owner_workspace_models.dart';
 import '../../../auth/providers/auth_providers.dart';
 import '../../properties/providers/owner_properties_providers.dart';
@@ -125,7 +127,9 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     required int proposedRent,
     required String note,
   }) async {
-    final email = ref.read(_ownerEmailProvider);
+    final user = ref.read(authStateProvider).value?.user;
+    final email = user?.email ?? '';
+    final ownerName = user?.fullName ?? 'Owner';
     final current = state.valueOrNull ?? await future;
     final updated = current.copyWith(
       applications: [
@@ -135,6 +139,16 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
               proposedRent: proposedRent,
               negotiationNote: 'Owner counter-offer: $note',
               status: OwnerApplicationStatus.negotiating,
+              messages: [
+                ...a.messages,
+                LeaseNegotiationMessage(
+                  senderRole: 'owner',
+                  senderName: ownerName,
+                  message: note,
+                  proposedRent: proposedRent,
+                  timestampLabel: 'Just now',
+                ),
+              ],
             )
           else
             a,
@@ -181,5 +195,9 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     );
     _overrides[email] = updated;
     state = AsyncData(updated);
+    // NEW UPDATE (Feedback #7 - Sync edited template terms back to vacant property)
+    await ref
+        .read(ownerPropertiesProvider.notifier)
+        .updatePropertyFromTemplate(template);
   }
 }

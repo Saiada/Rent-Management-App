@@ -13,6 +13,7 @@ import '../../../../core/theme/colors.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
+import '../../../auth/presentation/auth_widgets.dart';
 import '../../../auth/providers/auth_providers.dart';
 import '../../../ratings/providers/ratings_providers.dart';
 import '../providers/tenant_profile_providers.dart';
@@ -134,13 +135,52 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(user?.fullName ?? 'Tenant',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.bold,
-                                          color: scheme.onSurface)),
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(user?.fullName ?? 'Tenant',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                                fontSize: 20,
+                                                fontWeight: FontWeight.bold,
+                                                color: scheme.onSurface)),
+                                      ),
+                                      // NEW UPDATE (Feedback #1 - Edit Profile Name)
+                                      IconButton(
+                                        tooltip: 'Edit Name',
+                                        visualDensity: VisualDensity.compact,
+                                        icon: Icon(Icons.edit_outlined,
+                                            size: 18,
+                                            color: scheme.onSurfaceVariant),
+                                        onPressed: () async {
+                                          final updated =
+                                              await showEditProfileNameDialog(
+                                            context,
+                                            initialName: user?.fullName ?? '',
+                                          );
+                                          if (updated == null ||
+                                              !context.mounted) {
+                                            return;
+                                          }
+                                          final err = await ref
+                                              .read(authStateProvider.notifier)
+                                              .updateProfileName(updated);
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                            ..clearSnackBars()
+                                            ..showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  err ??
+                                                      'Profile name updated to $updated.',
+                                                ),
+                                              ),
+                                            );
+                                        },
+                                      ),
+                                    ],
+                                  ),
                                   Text(
                                     '${data.occupation} • ${data.location}',
                                     maxLines: 1,

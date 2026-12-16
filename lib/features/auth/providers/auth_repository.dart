@@ -30,6 +30,8 @@ abstract class AuthRepository {
     required String newPassword,
   });
   Future<AppUser> saveNidInfo({required NidInfo nid});
+  // NEW UPDATE (Feedback #1 - Editable Profile Name synced across UI)
+  Future<AppUser> updateProfileName({required String fullName});
   Future<AppUser> switchActiveRole({required AccountType role});
   Future<void> clearProfileData();
   Future<void> signOut();
@@ -227,7 +229,43 @@ class MockAuthRepository implements AuthRepository {
     await Future.delayed(const Duration(milliseconds: 800));
     final current = await getPersistedUser();
     if (current == null) throw Exception('No signed-in user.');
-    final updated = current.copyWith(profileSetupComplete: true, nid: nid);
+    // UPDATED SECTION (Feedback #1 - Sync profile fullName from confirmed NID name)
+    final syncedName = nid.fullName.trim().isNotEmpty
+        ? nid.fullName.trim()
+        : current.fullName;
+    final updated = current.copyWith(
+      fullName: syncedName,
+      profileSetupComplete: true,
+      nid: nid,
+    );
+    await _persist(updated);
+    return updated;
+  }
+
+  // NEW UPDATE (Feedback #1 - Edit Profile Name synced everywhere)
+  @override
+  Future<AppUser> updateProfileName({required String fullName}) async {
+    final trimmed = fullName.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('Full name cannot be empty.');
+    }
+    final current = await getPersistedUser();
+    if (current == null) throw Exception('No signed-in user.');
+    final updatedNid = current.nid == null
+        ? null
+        : NidInfo(
+            nidNumber: current.nid!.nidNumber,
+            fullName: trimmed,
+            fatherName: current.nid!.fatherName,
+            dateOfBirth: current.nid!.dateOfBirth,
+            frontImagePath: current.nid!.frontImagePath,
+            backImagePath: current.nid!.backImagePath,
+            address: current.nid!.address,
+          );
+    final updated = current.copyWith(
+      fullName: trimmed,
+      nid: updatedNid,
+    );
     await _persist(updated);
     return updated;
   }

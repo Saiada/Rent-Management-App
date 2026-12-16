@@ -132,6 +132,17 @@ void main() {
     expect(find.text('Your Subtitle'), findsNothing);
     expect(find.textContaining('Samira always pays rent on time.'), findsNothing);
 
+    // Edit display name syncs cleanly across Profile
+    await tapButton(tester, find.byTooltip('Edit Name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Full Name'),
+      'Kamrul H. Updated',
+    );
+    await tapButton(tester, find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kamrul H. Updated'), findsOneWidget);
+
     await tester.scrollUntilVisible(
       find.text('Switch to Owner Mode'),
       300,
@@ -267,6 +278,8 @@ void main() {
     // Trigger simulated front scan
     await tapButton(tester, find.text('Upload from Gallery'));
     await tester.pumpAndSettle(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
 
     // Scanned NID number is visible and locked (not editable)
     expect(find.text('19922695847000182'), findsOneWidget);
@@ -286,12 +299,41 @@ void main() {
     await tapButton(tester, find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    // Save & Link routes to clean Tenant Dashboard
+    // Two-step NID gate: Save & Link appears ONLY after Back Side is scanned
+    expect(find.text('Save & Link to Tenant Profile'), findsNothing);
+
+    await tester.scrollUntilVisible(
+      find.text('Scan Back Side'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Scan Back Side'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    // Wait past SnackBar banner so Save & Link is completely unobstructed
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Present Address (from NID Back)'), findsOneWidget);
+    expect(find.text('House 22, Road 11, Banani, Dhaka 1213'), findsOneWidget);
+
+    // Save & Link appears after both sides are scanned -> routes to clean Tenant Dashboard
+    await tester.scrollUntilVisible(
+      find.text('Save & Link to Tenant Profile'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tapButton(tester, find.text('Save & Link to Tenant Profile'));
     await tester.pumpAndSettle(const Duration(seconds: 2));
 
     expect(find.text('No Active Rental Yet'), findsOneWidget);
     expect(find.textContaining('Welcome,'), findsOneWidget);
+
+    // Quick Action 'NID' opens My Verified NID where tenant sees own NID details & can edit Name/Address
+    await tapButton(tester, find.text('NID'));
+    await tester.pumpAndSettle();
+    expect(find.text('My Verified NID'), findsOneWidget);
+    expect(find.text('19922695847000182'), findsOneWidget);
+    expect(find.text('Present Address (from NID Back)'), findsOneWidget);
   });
 
   testWidgets(
@@ -373,6 +415,11 @@ void main() {
     expect(find.text('Pending'), findsOneWidget);
     expect(find.text('Counter-Offer'), findsOneWidget);
     expect(find.textContaining('Move-in: May 2027'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('Negotiation Thread'), findsAtLeastNWidgets(1));
+    expect(
+      find.textContaining('Phone hidden until approval'),
+      findsAtLeastNWidgets(1),
+    );
 
     // One Active Lease Rule gate: accepting counter-offer without vacate notice is blocked
     await tester.scrollUntilVisible(
@@ -427,6 +474,25 @@ void main() {
     await tapButton(tester, find.text('Accept Counter-Offer'));
     await tester.pumpAndSettle();
     expect(find.text('Approved'), findsOneWidget);
+
+    // Approve flow works cleanly too: tap Reply / Negotiate before cancelling
+    await tester.scrollUntilVisible(
+      find.text('Reply / Negotiate').first,
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(tester, find.text('Reply / Negotiate').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Message to Owner'),
+      'Can we schedule a handover visit this Friday?',
+    );
+    await tapButton(tester, find.text('Send Reply'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Can we schedule a handover visit this Friday?'),
+      findsAtLeastNWidgets(1),
+    );
 
     // Cancel first request
     await tester.scrollUntilVisible(
@@ -500,6 +566,15 @@ void main() {
     await tapButton(tester, find.text('Apply with Verified NID'));
     await tester.pumpAndSettle(const Duration(seconds: 2));
 
+    // Clickable Owner Profile & Reviews directly on Lease Review
+    expect(find.text('View Owner Profile, Address & Reviews'), findsOneWidget);
+    await tapButton(tester, find.text('View Owner Profile, Address & Reviews'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    expect(find.text('Owner Profile'), findsOneWidget);
+    expect(find.text('NID Verified ✓ • Visible after lease'), findsOneWidget);
+    await tapButton(tester, find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+
     await tester.scrollUntilVisible(
       find.text('Request Negotiation'),
       300,
@@ -515,7 +590,46 @@ void main() {
     await tapButton(tester, find.text('Send Request'));
     await tester.pumpAndSettle(const Duration(seconds: 2));
 
-    // Go back to Browse then History -> Requested Lease shows the newly sent request and allows cancelling it
+    // Return to Browse and also apply to a second property (multi-lease request allowed without restriction)
+    await tapButton(tester, find.byIcon(Icons.arrow_back));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('view_property_prop-002')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(
+      tester,
+      find.byKey(const ValueKey('view_property_prop-002')),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    expect(find.textContaining('Greenwood Heights'), findsAtLeastNWidgets(1));
+    await tapButton(tester, find.text('Apply with Verified NID'));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    expect(find.textContaining('Greenwood Heights'), findsAtLeastNWidgets(1));
+    await tester.scrollUntilVisible(
+      find.widgetWithText(FilledButton, 'Apply with Verified NID'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tapButton(
+      tester,
+      find.widgetWithText(FilledButton, 'Apply with Verified NID'),
+    );
+    await tester.pumpAndSettle();
+    await tapButton(tester, find.text('Submit Application'));
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+    expect(find.text('Submit Application'), findsNothing);
+    expect(find.textContaining('READY TO APPLY'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.textContaining('SENT TO LANDLORD'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('SENT TO LANDLORD'), findsOneWidget);
+
+    // Go back to Browse then History -> Requested Lease shows BOTH requests and allows cancelling
     await tapButton(tester, find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
     await tapButton(
@@ -529,11 +643,12 @@ void main() {
     await tapButton(tester, find.text('Requested Lease'));
     await tester.pumpAndSettle();
 
+    expect(find.textContaining('Greenwood Heights'), findsAtLeastNWidgets(1));
     expect(
       find.textContaining('Need 5th of month rent due date'),
       findsOneWidget,
     );
-    await tapButton(tester, find.text('Cancel Request'));
+    await tapButton(tester, find.text('Cancel Request').first);
     await tester.pumpAndSettle();
     await tapButton(
       tester,

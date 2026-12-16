@@ -1,3 +1,6 @@
+// NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
+import 'application_model.dart';
+
 enum PaymentStatusKind { pending, approved, cashConfirmed }
 
 class ActiveLeaseInfo {
@@ -89,6 +92,9 @@ class RequestedLeaseItem {
   final String requestedMoveInMonth;
   final int? counterOfferRent;
   final String? counterOfferNote;
+  // NEW UPDATE (Mini Phase 4.1 - Phone Privacy & Negotiation Thread)
+  final bool sharePhoneBeforeApproval;
+  final List<LeaseNegotiationMessage> messages;
 
   const RequestedLeaseItem({
     required this.id,
@@ -104,6 +110,8 @@ class RequestedLeaseItem {
     this.requestedMoveInMonth = 'Immediate',
     this.counterOfferRent,
     this.counterOfferNote,
+    this.sharePhoneBeforeApproval = false,
+    this.messages = const [],
   });
 
   // UPDATED SECTION (Mini Phase 2.1 - Counter-offer cancellable)
@@ -118,6 +126,8 @@ class RequestedLeaseItem {
     String? requestedMoveInMonth,
     int? counterOfferRent,
     String? counterOfferNote,
+    bool? sharePhoneBeforeApproval,
+    List<LeaseNegotiationMessage>? messages,
   }) =>
       RequestedLeaseItem(
         id: id,
@@ -133,6 +143,9 @@ class RequestedLeaseItem {
         requestedMoveInMonth: requestedMoveInMonth ?? this.requestedMoveInMonth,
         counterOfferRent: counterOfferRent ?? this.counterOfferRent,
         counterOfferNote: counterOfferNote ?? this.counterOfferNote,
+        sharePhoneBeforeApproval:
+            sharePhoneBeforeApproval ?? this.sharePhoneBeforeApproval,
+        messages: messages ?? this.messages,
       );
 }
 

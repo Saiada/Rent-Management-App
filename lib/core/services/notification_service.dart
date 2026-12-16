@@ -1,51 +1,61 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class LocalNotificationService {
+import 'runtime_env.dart';
+
+// NEW UPDATE (Mini Phase 4.1 - Local Rent & Lease Reminder Notifications)
+class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
 
-  LocalNotificationService({FlutterLocalNotificationsPlugin? plugin})
+  NotificationService({FlutterLocalNotificationsPlugin? plugin})
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
   Future<void> initialize() async {
-    if (_initialized) return;
+    if (_initialized || isFlutterTest) return;
     try {
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const settings = InitializationSettings(android: androidInit);
-      await _plugin.initialize(settings);
+      const androidSettings =
+          AndroidInitializationSettings('@mipmap/ic_launcher');
+      const initSettings = InitializationSettings(android: androidSettings);
+      await _plugin.initialize(initSettings);
       _initialized = true;
-    } catch (_) {
+    } on MissingPluginException {
+      _initialized = false;
+    } on PlatformException {
+      _initialized = false;
+    } on Error {
       _initialized = false;
     }
   }
 
-  Future<void> showRentDueReminder({
+  Future<void> showReminderNotification({
     required int id,
     required String title,
     required String body,
   }) async {
-    await initialize();
-    if (!_initialized) return;
-
-    const details = NotificationDetails(
-      android: AndroidNotificationDetails(
+    if (isFlutterTest) return;
+    try {
+      await initialize();
+      const androidDetails = AndroidNotificationDetails(
         'rentley_reminders',
         'Rent & Lease Reminders',
-        channelDescription: 'Reminders for upcoming rent due dates and lease updates',
-        importance: Importance.high,
-        priority: Priority.high,
-      ),
-    );
-    await _plugin.show(id, title, body, details);
-  }
-
-  Future<void> cancelReminder(int id) async {
-    if (!_initialized) return;
-    await _plugin.cancel(id);
+        channelDescription:
+            'Notifications for rent due dates, lease approvals, and reminders.',
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+      );
+      const details = NotificationDetails(android: androidDetails);
+      await _plugin.show(id, title, body, details);
+    } on MissingPluginException {
+      // No-op in headless widget tests or desktop targets without plugin channel.
+    } on PlatformException {
+      // Ignore permission or channel unavailability cleanly.
+    } on Error {
+      // Ignore uninitialized platform implementation / UnimplementedError in headless tests.
+    }
   }
 }
 
-final localNotificationServiceProvider = Provider<LocalNotificationService>(
-  (ref) => LocalNotificationService(),
-);
+final notificationServiceProvider =
+    Provider<NotificationService>((ref) => NotificationService());

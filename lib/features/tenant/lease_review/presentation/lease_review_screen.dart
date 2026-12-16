@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:local_auth/local_auth.dart';
 
 import '../../../../core/constants/formatters.dart';
+import '../../../../core/models/application_model.dart';
 import '../../../../core/models/lease_review_models.dart';
 import '../../../../core/models/tenant_history_models.dart';
 import '../../../../core/routing/app_router.dart';
+import '../../../../core/services/notification_service.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
+import '../../../auth/providers/auth_providers.dart';
+import '../../../notifications/providers/notifications_providers.dart';
 import '../../history/providers/tenant_history_providers.dart';
 import '../providers/lease_review_providers.dart';
 
@@ -19,54 +22,80 @@ class LeaseReviewScreen extends ConsumerWidget {
 
   String _taka(num amount) => '৳${NumberFormat('#,##0').format(amount)}';
 
-  Future<void> _signWithBiometrics(
+  String _maskNid(String raw) {
+    final clean = raw.trim();
+    if (clean.length < 8) return '1992•••••••0182';
+    return '${clean.substring(0, 4)}•••••••${clean.substring(clean.length - 4)}';
+  }
+
+  // UPDATED SECTION (Mini Phase 4.1 - Apply with Verified NID instead of fingerprint)
+  Future<void> _applyWithVerifiedNid(
       BuildContext context, WidgetRef ref, LeaseReviewData lease) async {
-    final localAuth = LocalAuthentication();
-    try {
-      final authenticated = await localAuth.authenticate(
-        localizedReason:
-            'Scan your fingerprint to digitally sign this lease',
-        options: const AuthenticationOptions(
-          biometricOnly: true,
-          stickyAuth: true,
-        ),
-      );
-      if (!authenticated || !context.mounted) return;
+    final user = ref.read(authStateProvider).value?.user;
+    final maskedNid = _maskNid(user?.nid?.nidNumber ?? '');
+    final result = await showDialog<
+        ({String requestedMoveInMonth, bool sharePhoneBeforeApproval})>(
+      context: context,
+      builder: (_) => _ApplyVerifiedNidDialog(
+        landlordName: lease.landlordName,
+        maskedNid: maskedNid,
+      ),
+    );
+    if (result == null || !context.mounted) return;
 
-      await ref.read(leaseReviewProvider.notifier).signAsTenant();
-      // NEW UPDATE (Requested Lease Panel)
-      await ref.read(tenantHistoryProvider.notifier).addRequestedLease(
-            RequestedLeaseItem(
-              id: 'req-${lease.id}',
-              propertyId: lease.id,
-              propertyTitle: lease.propertyTitle,
-              address: lease.zoneLabel,
-              ownerId: 'owner-rafiq',
-              landlordName: lease.landlordName,
-              monthlyRent: lease.agreedMonthlyRent.round(),
-              requestedAtLabel: 'Just now',
-              note: 'Signed with biometrics — awaiting landlord countersignature',
-              status: LeaseRequestStatus.pending,
-            ),
-          );
-
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Lease sent to the landlord. You\'ll be notified when they sign or reject.'),
-        ),
-      );
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'Biometrics unavailable on this device/browser. Test on an Android phone with a fingerprint enrolled.'),
+    await ref.read(leaseReviewProvider.notifier).signAsTenant();
+    final tenantName = user?.fullName ?? 'Tenant';
+    // NEW UPDATE (Requested Lease Panel + Mini Phase 4.1)
+    await ref.read(tenantHistoryProvider.notifier).addRequestedLease(
+          RequestedLeaseItem(
+            id: 'req-${lease.id}',
+            propertyId: lease.id,
+            propertyTitle: lease.propertyTitle,
+            address: lease.zoneLabel,
+            ownerId: 'owner-rafiq',
+            landlordName: lease.landlordName,
+            monthlyRent: lease.agreedMonthlyRent.round(),
+            requestedAtLabel: 'Just now',
+            note:
+                'Applied with Verified NID ($maskedNid) — Move-in: ${result.requestedMoveInMonth}',
+            status: LeaseRequestStatus.pending,
+            requestedMoveInMonth: result.requestedMoveInMonth,
+            sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+            messages: [
+              LeaseNegotiationMessage(
+                senderRole: 'tenant',
+                senderName: tenantName,
+                message:
+                    'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}.',
+                timestampLabel: 'Just now',
+              ),
+            ],
           ),
         );
-      }
-    }
+
+    await ref.read(notificationServiceProvider).showReminderNotification(
+          id: 4101,
+          title: 'Application Sent with Verified NID',
+          body:
+              '${lease.propertyTitle} submitted to ${lease.landlordName} for review.',
+        );
+    // NEW UPDATE (Feedback #4 - Save to In-App Notifications)
+    ref.read(inAppNotificationsProvider.notifier).addNotification(
+          title: 'Application Sent with Verified NID',
+          body:
+              '${lease.propertyTitle} submitted to ${lease.landlordName} (Move-in: ${result.requestedMoveInMonth}).',
+          route: AppRoutes.history,
+        );
+
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Application sent with Verified NID. You\'ll be notified when the landlord responds.'),
+        ),
+      );
   }
 
   // UPDATED SECTION (Request Negotiation Input Support)
@@ -83,8 +112,11 @@ class LeaseReviewScreen extends ConsumerWidget {
           message: result.message,
           proposedRent: result.proposedRent,
           requestedMoveInMonth: result.requestedMoveInMonth,
+          sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
         );
     // NEW UPDATE (Requested Lease Panel)
+    final tenantName =
+        ref.read(authStateProvider).value?.user?.fullName ?? 'Tenant';
     final proposedLabel = result.proposedRent != null
         ? ' (Proposed ${formatBdt(result.proposedRent!)}/mo)'
         : '';
@@ -94,14 +126,31 @@ class LeaseReviewScreen extends ConsumerWidget {
             propertyId: lease.id,
             propertyTitle: lease.propertyTitle,
             address: lease.zoneLabel,
-            ownerId: 'owner-rafiq',
+            ownerId: lease.ownerId,
             landlordName: lease.landlordName,
             monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
             requestedAtLabel: 'Just now',
             note: '${result.message}$proposedLabel',
             status: LeaseRequestStatus.negotiating,
             requestedMoveInMonth: result.requestedMoveInMonth,
+            sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+            messages: [
+              LeaseNegotiationMessage(
+                senderRole: 'tenant',
+                senderName: tenantName,
+                message: result.message,
+                proposedRent: result.proposedRent,
+                timestampLabel: 'Just now',
+              ),
+            ],
           ),
+        );
+    // NEW UPDATE (Feedback #4 - Save negotiation alert to In-App Notifications)
+    ref.read(inAppNotificationsProvider.notifier).addNotification(
+          title: 'Negotiation Request Sent',
+          body:
+              'Sent negotiation request for ${lease.propertyTitle} to ${lease.landlordName}.',
+          route: AppRoutes.history,
         );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -192,8 +241,10 @@ class LeaseReviewScreen extends ConsumerWidget {
                         .ownerRejectNegotiationDemo(),
                   ),
                 ] else ...[
+                  // UPDATED SECTION (Mini Phase 4.1 - Apply with Verified NID CTA)
                   _SignSection(
-                      onSign: () => _signWithBiometrics(context, ref, lease)),
+                      onSign: () =>
+                          _applyWithVerifiedNid(context, ref, lease)),
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
@@ -232,7 +283,7 @@ class LeaseReviewScreen extends ConsumerWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Biometric fingerprint is required only when finally accepting/signing the lease. Applying or negotiating shares your verified badge, masked NID, and Trust Score only — NID photos stay private until an active lease begins.',
+                            'Applying or negotiating attaches your verified badge, masked NID, and Trust Score only — your NID photos stay private until an active lease begins.',
                             style:
                                 Theme.of(context).textTheme.bodySmall?.copyWith(
                                       height: 1.35,
@@ -407,6 +458,8 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
     'May 2027',
   ];
   String _selectedMoveIn = 'Immediate';
+  // NEW UPDATE (Mini Phase 4.1 - Safe Phone Sharing opt-in)
+  bool _sharePhone = false;
   String? _errorText;
 
   @override
@@ -474,6 +527,22 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
                 ),
               ),
             ),
+            const SizedBox(height: 8),
+            // NEW UPDATE (Mini Phase 4.1 - Optional Phone Privacy Toggle)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _sharePhone,
+              onChanged: (v) => setState(() => _sharePhone = v ?? false),
+              title: const Text(
+                'Share my phone number before approval (optional)',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              subtitle: const Text(
+                'If unchecked, your phone stays hidden until a lease is approved; communicate via negotiation messages.',
+                style: TextStyle(fontSize: 11),
+              ),
+            ),
           ],
         ),
       ),
@@ -499,6 +568,7 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
                 message: msg,
                 proposedRent: parsedRent,
                 requestedMoveInMonth: _selectedMoveIn,
+                sharePhoneBeforeApproval: _sharePhone,
               ),
             );
           },
@@ -569,8 +639,8 @@ class _StatusBanner extends StatelessWidget {
             ),
             child: Text(
               awaitingMe
-                  ? '● AWAITING YOUR BIOMETRIC SIGNATURE'
-                  : '● SENT TO LANDLORD — AWAITING THEIR SIGNATURE',
+                  ? '● READY TO APPLY WITH VERIFIED NID'
+                  : '● SENT TO LANDLORD — AWAITING RESPONSE',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -627,61 +697,126 @@ class _PropertyTargetCard extends StatelessWidget {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: AppColors.lightBlue.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.apartment_rounded,
-                color: AppColors.navy, size: 24),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'PROPERTY TARGET',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      color: AppColors.mutedText,
-                      fontSize: 11,
-                      letterSpacing: 1),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.lightBlue.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  lease.propertyTitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.navy),
+                child: const Icon(Icons.apartment_rounded,
+                    color: AppColors.navy, size: 24),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'PROPERTY TARGET',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: AppColors.mutedText,
+                          fontSize: 11,
+                          letterSpacing: 1),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      lease.propertyTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.navy),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 130),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.lightBlue.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      lease.zoneLabel,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: AppColors.lightBlue,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: AppColors.lightBlue.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              lease.zoneLabel,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  color: AppColors.lightBlue,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12),
+          // NEW UPDATE (Feedback #2 - Clickable Owner Profile & Reviews on Lease)
+          const Divider(height: 22),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => context.push(AppRoutes.ownerProfile(lease.ownerId)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 16,
+                    backgroundColor: AppColors.navy,
+                    child: Text(
+                      safeInitials(lease.landlordName),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          lease.landlordName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.navy,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const Text(
+                          'View Owner Profile, Address & Reviews',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppColors.lightBlue,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, color: AppColors.navy),
+                ],
+              ),
             ),
           ),
         ],
@@ -1025,12 +1160,12 @@ class _SignSection extends StatelessWidget {
             color: AppColors.navy,
             shape: BoxShape.circle,
           ),
-          child: const Icon(Icons.fingerprint,
-              color: Colors.white, size: 40),
+          child: const Icon(Icons.verified_user_outlined,
+              color: Colors.white, size: 38),
         ),
         const SizedBox(height: 12),
         const Text(
-          'Cryptographic Smart NID Binding',
+          'Apply with Verified NID',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
@@ -1041,7 +1176,7 @@ class _SignSection extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         const Text(
-          'Touching the sensor cryptographically seals this contract with your Smart NID credentials, creating an immutable legal document admissible in Bangladesh Courts.',
+          'Submitting attaches your verified Smart NID badge, masked NID reference, and Rentley Trust Score for landlord review. Raw NID photos remain private until an active lease begins.',
           maxLines: 4,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
@@ -1056,9 +1191,101 @@ class _SignSection extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             onPressed: onSign,
-            icon: const Icon(Icons.fingerprint),
-            label: const Text('Scan Fingerprint to Digitally Sign'),
+            icon: const Icon(Icons.verified_user_outlined),
+            label: const Text('Apply with Verified NID'),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+// NEW UPDATE (Mini Phase 4.1 - Apply with Verified NID Confirmation Dialog)
+class _ApplyVerifiedNidDialog extends StatefulWidget {
+  final String landlordName;
+  final String maskedNid;
+
+  const _ApplyVerifiedNidDialog({
+    required this.landlordName,
+    required this.maskedNid,
+  });
+
+  @override
+  State<_ApplyVerifiedNidDialog> createState() =>
+      _ApplyVerifiedNidDialogState();
+}
+
+class _ApplyVerifiedNidDialogState extends State<_ApplyVerifiedNidDialog> {
+  static const List<String> _moveInOptions = [
+    'Immediate',
+    'January 2027',
+    'February 2027',
+    'March 2027',
+    'April 2027',
+    'May 2027',
+  ];
+  String _selectedMoveIn = 'Immediate';
+  bool _sharePhone = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Apply with Verified NID'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${widget.landlordName} will receive your Verified Badge, Masked NID (${widget.maskedNid}), and Trust Score.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _selectedMoveIn,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Requested Move-In Month',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              items: _moveInOptions
+                  .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                  .toList(),
+              onChanged: (val) {
+                if (val != null) setState(() => _selectedMoveIn = val);
+              },
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _sharePhone,
+              onChanged: (v) => setState(() => _sharePhone = v ?? false),
+              title: const Text(
+                'Share my phone number before approval (optional)',
+                style: TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
+          onPressed: () => Navigator.pop(
+            context,
+            (
+              requestedMoveInMonth: _selectedMoveIn,
+              sharePhoneBeforeApproval: _sharePhone,
+            ),
+          ),
+          child: const Text('Submit Application'),
         ),
       ],
     );

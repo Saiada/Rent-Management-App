@@ -49,6 +49,8 @@ class AppRoutes {
   static const history = '/tenant/history';
   static const payments = '/tenant/payments';
   static const profile = '/tenant/profile';
+  // NEW UPDATE (Mini Phase 4.1 - View/Edit Own Verified NID from Quick Action)
+  static const myNid = '/tenant/my-nid';
   static const leaseReview = '/tenant/lease-review';
   static const propertyDetailPath = '/tenant/property/:propertyId';
   static const ownerProfilePath = '/tenant/owner/:ownerId';
@@ -207,6 +209,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.leaseReview,
         builder: (context, state) => const LeaseReviewScreen(),
+      ),
+      // NEW UPDATE (Mini Phase 4.1 - View/Edit Own Verified NID from Quick Action)
+      GoRoute(
+        path: AppRoutes.myNid,
+        builder: (context, state) => const UploadNidScreen(viewExisting: true),
       ),
 
       // ── Owner routes ──

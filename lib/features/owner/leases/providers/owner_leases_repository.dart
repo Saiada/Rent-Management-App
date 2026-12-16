@@ -1,4 +1,6 @@
 import '../../../../core/constants/demo_account.dart';
+// NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
+import '../../../../core/models/application_model.dart';
 import '../../../../core/models/owner_workspace_models.dart';
 
 abstract class OwnerLeasesRepository {
@@ -77,6 +79,17 @@ class MockOwnerLeasesRepository implements OwnerLeasesRepository {
           hasCurrentActiveLease: true,
           currentLeaseEndLabel: '31 Jan 2027',
           vacateNoticeSubmitted: true,
+          sharePhoneBeforeApproval: false,
+          messages: [
+            LeaseNegotiationMessage(
+              senderRole: 'tenant',
+              senderName: 'Farhan Ahmed',
+              message:
+                  'Would it be possible to agree on ৳ 28,000/mo for a 24-month stay?',
+              proposedRent: 28000,
+              timestampLabel: 'Today, 11:20 AM',
+            ),
+          ],
         ),
         OwnerApplicationItem(
           id: 'oapp-2',
@@ -98,6 +111,16 @@ class MockOwnerLeasesRepository implements OwnerLeasesRepository {
           hasCurrentActiveLease: true,
           currentLeaseEndLabel: '30 Jun 2027',
           vacateNoticeSubmitted: false,
+          sharePhoneBeforeApproval: true,
+          messages: [
+            LeaseNegotiationMessage(
+              senderRole: 'tenant',
+              senderName: 'Tania Sultana',
+              message:
+                  'Looking to move in cleanly; opted in to share my phone if you wish to schedule a viewing.',
+              timestampLabel: 'Yesterday',
+            ),
+          ],
         ),
       ],
       templates: const [

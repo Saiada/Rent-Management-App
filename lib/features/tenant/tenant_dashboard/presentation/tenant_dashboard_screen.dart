@@ -104,12 +104,15 @@ class _TenantDashboardScreenState extends ConsumerState<TenantDashboardScreen> {
               ),
               const SizedBox(height: 16),
               // NEW UPDATE (Clean New User Empty Rental Card)
-              if (data.activeLease == null)
-                const _NoActiveLeaseCard()
-              else ...[
+              // UPDATED SECTION (Mini Phase 4.1 - Show Quick Actions NID & Profile for all tenants)
+              if (data.activeLease == null) ...[
+                const _NoActiveLeaseCard(),
+                const SizedBox(height: 20),
+                const _QuickActions(hasActiveLease: false),
+              ] else ...[
                 _RentDueCard(data: data, taka: _taka),
                 const SizedBox(height: 20),
-                _QuickActions(hasActiveLease: true),
+                const _QuickActions(hasActiveLease: true),
                 const SizedBox(height: 20),
                 _LeaseCard(lease: data.activeLease!, taka: _taka),
               ],
@@ -357,11 +360,12 @@ class _QuickActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // UPDATED SECTION (Mini Phase 4.1 - Quick Action Replace Cash with NID)
     final actions = [
       (icon: Icons.receipt_long_outlined, label: 'Proof',
           route: AppRoutes.payments),
-      (icon: Icons.attach_money_rounded, label: 'Cash',
-          route: '${AppRoutes.payments}?mode=cash'),
+      (icon: Icons.credit_card_outlined, label: 'NID',
+          route: AppRoutes.myNid),
       (icon: Icons.badge_outlined, label: 'Profile',
           route: AppRoutes.profile),
     ];

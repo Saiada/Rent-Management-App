@@ -24,6 +24,8 @@ final ownerPropertiesProvider =
 class OwnerPropertiesNotifier extends AsyncNotifier<List<OwnerPropertyItem>> {
   final Map<String, List<OwnerPropertyItem>> _addedByOwner = {};
   final Map<String, Map<String, String>> _occupiedByOwner = {};
+  // NEW UPDATE (Feedback #7 - Sync Vacant Property when Owner Edits Template)
+  final Map<String, Map<String, OwnerLeaseTemplate>> _templateOverrides = {};
 
   List<OwnerPropertyItem> _merge(
     String email,
@@ -32,20 +34,33 @@ class OwnerPropertiesNotifier extends AsyncNotifier<List<OwnerPropertyItem>> {
     final added = _addedByOwner[email] ?? const [];
     final addedIds = added.map((e) => e.id).toSet();
     final occupiedMap = _occupiedByOwner[email] ?? const <String, String>{};
+    final tplMap = _templateOverrides[email] ?? const <String, OwnerLeaseTemplate>{};
     final combined = [
       ...added,
       ...base.where((e) => !addedIds.contains(e.id)),
     ];
     return combined.map((p) {
       final tenantName = occupiedMap[p.id];
-      if (tenantName != null) {
-        return p.copyWith(
-          occupied: true,
-          tenantName: tenantName,
-          statusNote: 'Active Lease',
+      var next = tenantName != null
+          ? p.copyWith(
+              occupied: true,
+              tenantName: tenantName,
+              statusNote: 'Active Lease',
+            )
+          : p;
+      final tpl = tplMap[p.id];
+      if (!next.occupied && tpl != null) {
+        final noticeMonths = (tpl.noticeDays / 30).round().clamp(1, 12);
+        next = next.copyWith(
+          monthlyRent: tpl.monthlyRent,
+          securityDeposit: tpl.securityDeposit,
+          serviceCharge: tpl.serviceCharge,
+          minLeaseDuration: '${tpl.leaseDurationMonths} Months',
+          noticePeriod:
+              '$noticeMonths ${noticeMonths == 1 ? 'Month' : 'Months'}',
         );
       }
-      return p;
+      return next;
     }).toList();
   }
 
@@ -80,6 +95,14 @@ class OwnerPropertiesNotifier extends AsyncNotifier<List<OwnerPropertyItem>> {
     final email = ref.read(_ownerEmailProvider);
     final current = state.valueOrNull ?? await future;
     _occupiedByOwner.putIfAbsent(email, () => {})[propertyId] = tenantName;
+    state = AsyncData(_merge(email, current));
+  }
+
+  // NEW UPDATE (Feedback #7 - Sync Vacant Property when Owner Edits Template)
+  Future<void> updatePropertyFromTemplate(OwnerLeaseTemplate tpl) async {
+    final email = ref.read(_ownerEmailProvider);
+    final current = state.valueOrNull ?? await future;
+    _templateOverrides.putIfAbsent(email, () => {})[tpl.propertyId] = tpl;
     state = AsyncData(_merge(email, current));
   }
 }

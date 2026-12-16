@@ -58,6 +58,8 @@ class LeaseSignature {
 class LeaseReviewData {
   final String id;
   final LeaseReviewStatus status;
+  // NEW UPDATE (Feedback #2 - Clickable Owner Profile on Lease Review)
+  final String ownerId;
   final String landlordName;
   final String propertyTitle;  // "Skyline Terrace • Apt 5C, Banani"
   final String zoneLabel;      // "Dhaka Zone 1213"
@@ -76,6 +78,7 @@ class LeaseReviewData {
   const LeaseReviewData({
     required this.id,
     required this.status,
+    this.ownerId = 'owner-rafiq',
     required this.landlordName,
     required this.propertyTitle,
     required this.zoneLabel,
@@ -96,6 +99,7 @@ class LeaseReviewData {
       LeaseReviewData(
         id: json['id'] as String,
         status: LeaseReviewStatus.values.byName(json['status'] as String),
+        ownerId: json['ownerId'] as String? ?? 'owner-rafiq',
         landlordName: json['landlordName'] as String,
         propertyTitle: json['propertyTitle'] as String,
         zoneLabel: json['zoneLabel'] as String,

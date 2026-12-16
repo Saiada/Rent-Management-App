@@ -479,6 +479,36 @@ class _ApplicationsTab extends ConsumerWidget {
                         fontSize: 12,
                       ),
                     ),
+                    // NEW UPDATE (Mini Phase 4.1 - Safe Tenant Phone Access)
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          (app.status == OwnerApplicationStatus.approved ||
+                                  app.sharePhoneBeforeApproval)
+                              ? Icons.phone_outlined
+                              : Icons.lock_outline,
+                          size: 13,
+                          color: (app.status == OwnerApplicationStatus.approved ||
+                                  app.sharePhoneBeforeApproval)
+                              ? AppColors.greenAccent
+                              : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            (app.status == OwnerApplicationStatus.approved ||
+                                    app.sharePhoneBeforeApproval)
+                                ? 'Phone: ${app.tenantPhone}'
+                                : 'Phone: Hidden until lease approval (use Counter-Offer to message)',
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     if (app.hasCurrentActiveLease) ...[
                       const SizedBox(height: 8),
                       Container(
@@ -505,7 +535,39 @@ class _ApplicationsTab extends ConsumerWidget {
                         ),
                       ),
                     ],
-                    if (app.negotiationNote != null &&
+                    if (app.messages.isNotEmpty) ...[
+                      // NEW UPDATE (Mini Phase 4.1 - Initial Communication Thread)
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.lightBlue.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Communication Thread (${app.messages.length})',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            for (final m in app.messages)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 3),
+                                child: Text(
+                                  '${m.senderRole == 'owner' ? 'You' : app.tenantName} (${m.timestampLabel}): ${m.message}${m.proposedRent != null ? ' [${formatBdt(m.proposedRent!)}/mo]' : ''}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ] else if (app.negotiationNote != null &&
                         app.negotiationNote!.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Container(
