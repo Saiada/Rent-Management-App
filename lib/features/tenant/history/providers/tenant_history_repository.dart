@@ -5,6 +5,7 @@ import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/tenant_history_models.dart';
 import '../../../../core/services/lease_firestore_mapper.dart';
+import '../../../../core/services/payment_rating_mapper.dart';
 
 abstract class TenantHistoryRepository {
   Future<TenantHistoryData> getHistory(String tenantId, {String? email});
@@ -290,10 +291,18 @@ class FirebaseTenantHistoryRepository implements TenantHistoryRepository {
         .map((d) => requestedLeaseFromFirestoreMap(d.id, d.data()))
         .toList();
 
+    final paymentsSnap = await _firestore
+        .collection('payments')
+        .where('tenantId', isEqualTo: tenantId)
+        .get();
+    final payments = paymentsSnap.docs
+        .map((d) => tenantHistoryPaymentFromFirestoreMap(d.id, d.data()))
+        .toList();
+
     return TenantHistoryData(
       activeLease: activeLease,
       pastTenancies: pastTenancies,
-      payments: const [],
+      payments: payments,
       requestedLeases: requestedLeases,
       vacateNoticeSubmitted: vacateSubmitted,
     );
@@ -393,9 +402,8 @@ class FirebaseTenantHistoryRepository implements TenantHistoryRepository {
       'messages': existingMsgs,
       'status': LeaseRequestStatus.negotiating.name,
       'negotiationNote': message.message,
-      if (proposedRent != null) 'proposedRent': proposedRent,
-      if (sharePhoneBeforeApproval != null)
-        'sharePhoneBeforeApproval': sharePhoneBeforeApproval,
+      'proposedRent': ?proposedRent,
+      'sharePhoneBeforeApproval': ?sharePhoneBeforeApproval,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }

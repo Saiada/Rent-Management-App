@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/constants/demo_account.dart';
 import '../../../core/models/auth_models.dart';
 import '../../../core/routing/app_router.dart';
+import '../../../core/services/firebase_bootstrap.dart';
+import '../../../core/services/runtime_env.dart';
 import '../../auth/providers/auth_providers.dart';
 
 // NEW UPDATE (Feedback #4 - Live In-App Notifications Synced with Local Notifications)
@@ -124,12 +127,13 @@ final inAppNotificationsStoreProvider = Provider<InAppNotificationsStore>(
   (ref) => InAppNotificationsStore(),
 );
 
-final _notifIdentityProvider =
-    Provider<({String userKey, bool isDemo, bool isOwner})>((ref) {
+final _notifIdentityProvider = Provider<
+    ({String uid, String userKey, bool isDemo, bool isOwner})>((ref) {
   final user = ref.watch(authStateProvider).value?.user;
   final email = user?.email ?? 'guest';
   final role = user?.accountType ?? AccountType.tenant;
   return (
+    uid: user?.id ?? '',
     userKey: '$email|${role.name}',
     isDemo: isDemoAccount(email),
     isOwner: role == AccountType.propertyOwner,
@@ -138,8 +142,62 @@ final _notifIdentityProvider =
 
 class InAppNotificationsNotifier
     extends Notifier<List<InAppNotificationItem>> {
+  String _cachedUid = '';
+  bool _cachedIsDemo = true;
   String _cachedUserKey = 'guest|tenant';
   late InAppNotificationsStore _cachedStore;
+  final Set<String> _syncedRemoteUids = {};
+
+  Future<void> _hydrateRemoteNotifications({
+    required String uid,
+    required String userKey,
+    required List<InAppNotificationItem> seeded,
+    required bool Function() isDisposed,
+  }) async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('notifications')
+          .where('recipientUid', isEqualTo: uid)
+          .get();
+      if (isDisposed() || snap.docs.isEmpty) return;
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        _cachedStore.add(
+          userKey,
+          InAppNotificationItem(
+            id: doc.id,
+            title: d['title'] as String? ?? 'Notification',
+            body: d['body'] as String? ?? '',
+            timeLabel: d['timeLabel'] as String? ?? 'Earlier',
+            route: d['route'] as String? ?? AppRoutes.notifications,
+            leasesTab: (d['leasesTab'] as num?)?.toInt() ?? 0,
+            historyTab: (d['historyTab'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+      state = [..._cachedStore.customFor(userKey), ...seeded];
+    } catch (_) {
+      // Non-fatal if offline or guest.
+    }
+  }
+
+  Future<void> _persistRemoteNotification(
+    String uid,
+    InAppNotificationItem item,
+  ) async {
+    try {
+      await FirebaseFirestore.instance
+          .collection('notifications')
+          .doc(item.id)
+          .set({
+        'recipientUid': uid,
+        ...item.toJson(),
+        'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {
+      // Non-fatal in offline mode.
+    }
+  }
 
   List<InAppNotificationItem> _seededForUser({
     required bool isDemo,
@@ -189,6 +247,8 @@ class InAppNotificationsNotifier
   List<InAppNotificationItem> build() {
     final identity = ref.watch(_notifIdentityProvider);
     final store = ref.watch(inAppNotificationsStoreProvider);
+    _cachedUid = identity.uid;
+    _cachedIsDemo = identity.isDemo;
     _cachedUserKey = identity.userKey;
     _cachedStore = store;
     final seeded = _seededForUser(
@@ -205,6 +265,19 @@ class InAppNotificationsNotifier
           state = [...store.customFor(identity.userKey), ...seeded];
         }
       }));
+    }
+
+    if (!isFlutterTest &&
+        FirebaseBootstrap.isReady &&
+        !identity.isDemo &&
+        identity.uid.isNotEmpty &&
+        _syncedRemoteUids.add(identity.uid)) {
+      unawaited(_hydrateRemoteNotifications(
+        uid: identity.uid,
+        userKey: identity.userKey,
+        seeded: seeded,
+        isDisposed: () => disposed,
+      ));
     }
 
     return [...store.customFor(identity.userKey), ...seeded];
@@ -228,6 +301,12 @@ class InAppNotificationsNotifier
     );
     _cachedStore.add(_cachedUserKey, item);
     state = [item, ...state.where((existing) => existing.id != item.id)];
+    if (!isFlutterTest &&
+        FirebaseBootstrap.isReady &&
+        !_cachedIsDemo &&
+        _cachedUid.isNotEmpty) {
+      unawaited(_persistRemoteNotification(_cachedUid, item));
+    }
   }
 }
 

@@ -350,6 +350,8 @@ void main() {
             sqft: 1200,
             monthlyRent: 40000,
             securityDeposit: 80000,
+            serviceCharge: 3500,
+            noticePeriod: '3 Months',
             occupied: false,
             leaseLinkToken: 'banani-33',
           ),
@@ -366,6 +368,32 @@ void main() {
     final okErr = await notifier.approveApplication('app-ok');
     expect(okErr, isNull);
     expect(repo.approvedAppId, 'app-ok');
+
+    // Verify approved active lease carries real property address, deposit, service charge & notice
+    final workspace = await container.read(ownerLeasesProvider.future);
+    final activeLease = workspace.activeLeases.firstWhere(
+      (l) => l.propertyId == 'prop-33',
+    );
+    expect(activeLease.address, 'Road 7, Banani, Dhaka');
+    expect(activeLease.securityDeposit, 80000);
+    expect(activeLease.serviceCharge, 3500);
+    expect(activeLease.noticeDays, 90);
+    expect(activeLease.tenantId, 'tenant-eligible');
+    expect(activeLease.tenantName, 'Arif Chowdhury');
+
+    // Verify counter-offer, markNidReviewed, and reject forward cleanly
+    await notifier.markNidReviewed('app-blocked');
+    expect(repo.nidReviewedAppId, 'app-blocked');
+
+    await notifier.counterOfferApplication(
+      'app-blocked',
+      proposedRent: 38500,
+      note: 'Can do 38,500 once vacate notice submitted.',
+    );
+    expect(repo.lastCounterRent, 38500);
+
+    await notifier.rejectApplication('app-blocked');
+    expect(repo.rejectedAppId, 'app-blocked');
 
     final props = await container.read(ownerPropertiesProvider.future);
     final occupiedProp = props.firstWhere((p) => p.id == 'prop-33');
@@ -414,5 +442,76 @@ void main() {
 
     await notifier.cancelRequestedLease('req-prop-77');
     expect(repo.lastCancelledId, 'req-prop-77');
+  });
+
+  test(
+      'requestedLeaseFromFirestoreMap & ownerApplicationFromFirestoreMap preserve all 6 statuses and names/IDs',
+      () {
+    for (final rawStatus in const [
+      'pending',
+      'negotiating',
+      'counterOffer',
+      'approved',
+      'rejected',
+      'cancelled',
+    ]) {
+      final data = <String, dynamic>{
+        'id': 'app-$rawStatus',
+        'propertyId': 'prop-map-1',
+        'propertyTitle': 'Star View',
+        'unitLabel': 'Flat 8B',
+        'address': 'Gulshan 1, Dhaka',
+        'ownerId': 'uid-own-1',
+        'ownerName': 'Tariq Mahmood',
+        'tenantId': 'uid-ten-1',
+        'tenantName': 'Sadia Afrin',
+        'tenantPhone': '01812345678',
+        'monthlyRent': 50000,
+        'status': rawStatus,
+        'sharePhoneBeforeApproval': true,
+        'messages': [
+          {
+            'senderRole': 'tenant',
+            'senderName': 'Sadia Afrin',
+            'message': 'Checking move-in.',
+            'timestampLabel': 'Just now',
+          },
+        ],
+      };
+
+      final tView = requestedLeaseFromFirestoreMap('app-$rawStatus', data);
+      expect(tView.status.name, rawStatus);
+      expect(tView.ownerId, 'uid-own-1');
+      expect(tView.landlordName, 'Tariq Mahmood');
+      expect(tView.sharePhoneBeforeApproval, isTrue);
+
+      final oView = ownerApplicationFromFirestoreMap('app-$rawStatus', data);
+      expect(oView.tenantId, 'uid-ten-1');
+      expect(oView.tenantName, 'Sadia Afrin');
+      expect(oView.tenantPhone, '01812345678');
+      expect(oView.messages.length, 1);
+    }
+  });
+
+  test(
+      'TenantHistoryNotifier.acceptCounterOffer enforces vacate notice before approving counter-offer',
+      () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await container.read(authStateProvider.notifier).signIn(
+          email: 'demo@rentley.app',
+          password: 'Password1',
+        );
+
+    final notifier = container.read(tenantHistoryProvider.notifier);
+    // Demo tenant has activeLease and vacateNoticeSubmitted == false -> blocked!
+    final blocked = await notifier.acceptCounterOffer('req-demo-2');
+    expect(blocked, contains('Notice to Vacate'));
+
+    // After submitting 2-month vacate notice -> counter-offer acceptance succeeds!
+    await notifier.submitVacateNotice();
+    final allowed = await notifier.acceptCounterOffer('req-demo-2');
+    expect(allowed, isNull);
   });
 }

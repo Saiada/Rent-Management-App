@@ -123,25 +123,45 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
           a,
     ];
 
+    final propsList = ref.read(ownerPropertiesProvider).valueOrNull ?? const [];
+    final propMatch =
+        propsList.where((p) => p.id == app.propertyId).firstOrNull;
+    final agreedRent = app.proposedRent ?? app.monthlyRent;
+    final parsedNoticeDays = propMatch != null
+        ? (int.tryParse(RegExp(r'\d+')
+                    .firstMatch(propMatch.noticePeriod)
+                    ?.group(0) ??
+                '') ??
+            2) *
+            30
+        : 60;
+    final parsedDurationMonths = propMatch != null
+        ? (int.tryParse(RegExp(r'\d+')
+                    .firstMatch(propMatch.minLeaseDuration)
+                    ?.group(0) ??
+                '') ??
+            12)
+        : 12;
+
     final now = DateTime.now();
     final newLease = OwnerActiveLease(
       id: 'lease-${app.propertyId}',
       propertyId: app.propertyId,
-      propertyTitle: '${app.propertyTitle} ${app.unitLabel}',
-      address: 'Dhaka',
+      propertyTitle: '${app.propertyTitle} ${app.unitLabel}'.trim(),
+      address: propMatch?.address ?? 'Dhaka',
       tenantId: app.tenantId,
       tenantName: app.tenantName,
       tenantOccupation: app.tenantOccupation,
       tenantPhone: app.tenantPhone,
       tenantEmail: app.tenantEmail,
       tenantNid: app.nidNumber,
-      monthlyRent: app.proposedRent ?? app.monthlyRent,
-      securityDeposit: (app.proposedRent ?? app.monthlyRent) * 2,
-      serviceCharge: 2000,
+      monthlyRent: agreedRent,
+      securityDeposit: propMatch?.securityDeposit ?? agreedRent * 2,
+      serviceCharge: propMatch?.serviceCharge ?? 2000,
       startDate: now,
-      endDate: DateTime(now.year + 1, now.month, now.day),
+      endDate: DateTime(now.year, now.month + parsedDurationMonths, now.day),
       paymentMethod: 'Bank Transfer / bKash',
-      noticeDays: 30,
+      noticeDays: parsedNoticeDays,
     );
 
     final updated = current.copyWith(

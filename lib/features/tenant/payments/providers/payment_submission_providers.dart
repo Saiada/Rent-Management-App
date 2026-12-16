@@ -2,16 +2,34 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/payment_submission_models.dart';
+import '../../../../core/services/firebase_bootstrap.dart';
+import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
 import 'payment_submission_repository.dart';
 
-// When Firebase is ready: swap MockPaymentSubmissionRepository for
-// FirebasePaymentSubmissionRepository here. That is the ONLY change needed.
+// UPDATED SECTION (Mini Phase 3.4 - Live Firestore Payments when Firebase is active)
+final _paymentUserScopeProvider =
+    Provider<({String id, String name, String email})>((ref) {
+  final user = ref.watch(authStateProvider).value?.user;
+  return (
+    id: user?.id ?? '',
+    name: user?.fullName ?? 'Tenant',
+    email: user?.email ?? '',
+  );
+});
+
 final paymentSubmissionRepositoryProvider =
     Provider<PaymentSubmissionRepository>((ref) {
-  // UPDATED SECTION (Single Demo Account vs Clean User State)
-  final email = ref.watch(authStateProvider).value?.user?.email;
-  return MockPaymentSubmissionRepository(isDemo: isDemoAccount(email));
+  final scope = ref.watch(_paymentUserScopeProvider);
+  final demo = isDemoAccount(scope.email);
+  if (!isFlutterTest && FirebaseBootstrap.isReady && !demo) {
+    return FirebasePaymentSubmissionRepository(
+      tenantId: scope.id,
+      tenantName: scope.name,
+      tenantEmail: scope.email,
+    );
+  }
+  return MockPaymentSubmissionRepository(isDemo: demo);
 });
 
 final paymentSubmissionProvider =

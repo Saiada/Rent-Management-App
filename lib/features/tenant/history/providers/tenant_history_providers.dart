@@ -6,6 +6,7 @@ import '../../../../core/models/tenant_history_models.dart';
 import '../../../../core/services/firebase_bootstrap.dart';
 import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
+import '../../tenant_dashboard/providers/dashboard_providers.dart';
 import 'tenant_history_repository.dart';
 
 // UPDATED SECTION (Mini Phase 3.3 - Live Firestore Tenant History when Firebase is active)
@@ -207,6 +208,7 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
         .putIfAbsent(tenantId, () => <String>{})
         .add(requestId);
     state = AsyncData(_applySessionChanges(tenantId, current));
+    ref.invalidate(tenantDashboardProvider);
     return null;
   }
 

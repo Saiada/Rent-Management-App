@@ -1,4 +1,4 @@
-# Rentley_tenant
+# rentley_tenant
 
 A new Flutter project.
 
