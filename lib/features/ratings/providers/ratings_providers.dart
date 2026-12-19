@@ -1,17 +1,12 @@
-import 'dart:async';
-
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/rating_model.dart';
-import '../../../core/services/firebase_bootstrap.dart';
-import '../../../core/services/payment_rating_mapper.dart';
-import '../../../core/services/runtime_env.dart';
 
 final ratingsListProvider =
     NotifierProvider<RatingsNotifier, List<RatingModel>>(RatingsNotifier.new);
 
 class RatingsNotifier extends Notifier<List<RatingModel>> {
+<<<<<<< HEAD
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
 
   Future<void> _persistToFirestore(RatingModel rating) async {
@@ -78,6 +73,10 @@ class RatingsNotifier extends Notifier<List<RatingModel>> {
     }
     return const [];
   }
+=======
+  @override
+  List<RatingModel> build() => const [];
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 
   /// Submits a rating and enforces deterministic duplicate and self-rating prevention.
   String? submitRating(RatingModel rating) {
@@ -97,9 +96,6 @@ class RatingsNotifier extends Notifier<List<RatingModel>> {
       return 'You have already submitted a rating for this agreement.';
     }
     state = [rating, ...state];
-    if (!isFlutterTest && FirebaseBootstrap.isReady) {
-      unawaited(_persistToFirestore(rating));
-    }
     return null;
   }
 }

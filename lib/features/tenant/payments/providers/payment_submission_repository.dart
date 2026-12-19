@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -11,6 +12,9 @@ import '../../../../core/services/cross_user_notification_service.dart';
 import '../../../../core/services/image_compressor.dart';
 import '../../../../core/services/payment_rating_mapper.dart';
 import '../../../../core/services/storage_service.dart';
+=======
+import '../../../../core/models/payment_submission_models.dart';
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 
 abstract class PaymentSubmissionRepository {
   Future<PaymentSubmissionData> getSubmissionData();
@@ -37,6 +41,9 @@ abstract class PaymentSubmissionRepository {
   );
 }
 
+// TEMPORARY — the backend teammate replaces this with
+// FirebasePaymentSubmissionRepository and changes ONE line in
+// payment_submission_providers.dart. Nothing else changes.
 class MockPaymentSubmissionRepository implements PaymentSubmissionRepository {
   final bool isDemo;
   final List<PaymentRecord> _records = [];
@@ -175,6 +182,7 @@ class MockPaymentSubmissionRepository implements PaymentSubmissionRepository {
     return _data();
   }
 }
+<<<<<<< HEAD
 
 // NEW UPDATE (Mini Phase 3.4 - Live Firestore Tenant Payment Submissions)
 class FirebasePaymentSubmissionRepository
@@ -459,3 +467,5 @@ class FirebasePaymentSubmissionRepository
     return getSubmissionData();
   }
 }
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)

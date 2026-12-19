@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -32,14 +33,19 @@ abstract class OwnerPaymentsRepository {
     required String attachmentName,
     Uint8List? attachmentBytes,
   });
+=======
+import '../../../../core/constants/demo_account.dart';
+import '../../../../core/models/owner_workspace_models.dart';
+
+abstract class OwnerPaymentsRepository {
+  Future<List<OwnerPaymentItem>> getPayments(String ownerEmail);
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 }
 
+// TODO(Phase 3 - Member 3): Swap MockOwnerPaymentsRepository for FirebaseOwnerPaymentsRepository
 class MockOwnerPaymentsRepository implements OwnerPaymentsRepository {
   @override
-  Future<List<OwnerPaymentItem>> getPayments({
-    required String ownerId,
-    required String ownerEmail,
-  }) async {
+  Future<List<OwnerPaymentItem>> getPayments(String ownerEmail) async {
     await Future.delayed(const Duration(milliseconds: 350));
     if (!isDemoAccount(ownerEmail)) {
       return const [];
@@ -100,11 +106,11 @@ class MockOwnerPaymentsRepository implements OwnerPaymentsRepository {
         proofDescription: 'bKash payment screenshot',
         reference: 'MB782001',
         status: OwnerPaymentStatus.rejected,
-        rejectionReason:
-            'The submitted screenshot was blurry. Please re-upload.',
+        rejectionReason: 'The submitted screenshot was blurry. Please re-upload.',
       ),
     ];
   }
+<<<<<<< HEAD
 
   @override
   Future<void> confirmPayment(String paymentId) async {}
@@ -319,4 +325,6 @@ class FirebaseOwnerPaymentsRepository implements OwnerPaymentsRepository {
       status: OwnerPaymentStatus.pending,
     );
   }
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 }

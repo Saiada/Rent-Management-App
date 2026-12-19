@@ -352,8 +352,6 @@ void main() {
             sqft: 1200,
             monthlyRent: 40000,
             securityDeposit: 80000,
-            serviceCharge: 3500,
-            noticePeriod: '3 Months',
             occupied: false,
             leaseLinkToken: 'banani-33',
           ),
@@ -370,32 +368,6 @@ void main() {
     final okErr = await notifier.approveApplication('app-ok');
     expect(okErr, isNull);
     expect(repo.approvedAppId, 'app-ok');
-
-    // Verify approved active lease carries real property address, deposit, service charge & notice
-    final workspace = await container.read(ownerLeasesProvider.future);
-    final activeLease = workspace.activeLeases.firstWhere(
-      (l) => l.propertyId == 'prop-33',
-    );
-    expect(activeLease.address, 'Road 7, Banani, Dhaka');
-    expect(activeLease.securityDeposit, 80000);
-    expect(activeLease.serviceCharge, 3500);
-    expect(activeLease.noticeDays, 90);
-    expect(activeLease.tenantId, 'tenant-eligible');
-    expect(activeLease.tenantName, 'Arif Chowdhury');
-
-    // Verify counter-offer, markNidReviewed, and reject forward cleanly
-    await notifier.markNidReviewed('app-blocked');
-    expect(repo.nidReviewedAppId, 'app-blocked');
-
-    await notifier.counterOfferApplication(
-      'app-blocked',
-      proposedRent: 38500,
-      note: 'Can do 38,500 once vacate notice submitted.',
-    );
-    expect(repo.lastCounterRent, 38500);
-
-    await notifier.rejectApplication('app-blocked');
-    expect(repo.rejectedAppId, 'app-blocked');
 
     final props = await container.read(ownerPropertiesProvider.future);
     final occupiedProp = props.firstWhere((p) => p.id == 'prop-33');
@@ -445,6 +417,7 @@ void main() {
     await notifier.cancelRequestedLease('req-prop-77');
     expect(repo.lastCancelledId, 'req-prop-77');
   });
+<<<<<<< HEAD
 
   test(
       'requestedLeaseFromFirestoreMap & ownerApplicationFromFirestoreMap preserve all 6 statuses and names/IDs',
@@ -612,4 +585,6 @@ void main() {
     expect(ownerLease.tenantNid, '19922695847000182');
     expect(ownerLease.endDate.year, 2027);
   });
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 }

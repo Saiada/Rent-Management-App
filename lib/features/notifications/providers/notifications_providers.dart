@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,9 +8,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/demo_account.dart';
 import '../../../core/models/auth_models.dart';
 import '../../../core/routing/app_router.dart';
+<<<<<<< HEAD
 import '../../../core/services/firebase_bootstrap.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/runtime_env.dart';
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 import '../../auth/providers/auth_providers.dart';
 
 String formatNotificationTime(
@@ -159,13 +161,12 @@ final inAppNotificationsStoreProvider = Provider<InAppNotificationsStore>(
   (ref) => InAppNotificationsStore(),
 );
 
-final _notifIdentityProvider = Provider<
-    ({String uid, String userKey, bool isDemo, bool isOwner})>((ref) {
+final _notifIdentityProvider =
+    Provider<({String userKey, bool isDemo, bool isOwner})>((ref) {
   final user = ref.watch(authStateProvider).value?.user;
   final email = user?.email ?? 'guest';
   final role = user?.accountType ?? AccountType.tenant;
   return (
-    uid: user?.id ?? '',
     userKey: '$email|${role.name}',
     isDemo: isDemoAccount(email),
     isOwner: role == AccountType.propertyOwner,
@@ -174,10 +175,9 @@ final _notifIdentityProvider = Provider<
 
 class InAppNotificationsNotifier
     extends Notifier<List<InAppNotificationItem>> {
-  String _cachedUid = '';
-  bool _cachedIsDemo = true;
   String _cachedUserKey = 'guest|tenant';
   late InAppNotificationsStore _cachedStore;
+<<<<<<< HEAD
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _remoteSub;
 
   void _listenRemoteNotifications({
@@ -265,6 +265,8 @@ class InAppNotificationsNotifier
       // Non-fatal in offline mode.
     }
   }
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 
   List<InAppNotificationItem> _seededForUser({
     required bool isDemo,
@@ -314,8 +316,6 @@ class InAppNotificationsNotifier
   List<InAppNotificationItem> build() {
     final identity = ref.watch(_notifIdentityProvider);
     final store = ref.watch(inAppNotificationsStoreProvider);
-    _cachedUid = identity.uid;
-    _cachedIsDemo = identity.isDemo;
     _cachedUserKey = identity.userKey;
     _cachedStore = store;
     final seeded = _seededForUser(
@@ -340,6 +340,7 @@ class InAppNotificationsNotifier
       }));
     }
 
+<<<<<<< HEAD
     if (!isFlutterTest &&
         FirebaseBootstrap.isReady &&
         !identity.isDemo &&
@@ -352,6 +353,8 @@ class InAppNotificationsNotifier
       );
     }
 
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
     return [...store.customFor(identity.userKey), ...seeded];
   }
 
@@ -375,12 +378,6 @@ class InAppNotificationsNotifier
     );
     _cachedStore.add(_cachedUserKey, item);
     state = [item, ...state.where((existing) => existing.id != item.id)];
-    if (!isFlutterTest &&
-        FirebaseBootstrap.isReady &&
-        !_cachedIsDemo &&
-        _cachedUid.isNotEmpty) {
-      unawaited(_persistRemoteNotification(_cachedUid, item));
-    }
   }
 }
 

@@ -1,6 +1,10 @@
+<<<<<<< HEAD
 <p align="center">
   <img src="assets/logo.png" alt="Rentley Logo" width="120" />
 </p>
+=======
+# Rentley_tenant
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 
 <h1 align="center">Rentley — Unified Owner & Tenant Rental Management Platform</h1>
 

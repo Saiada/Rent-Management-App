@@ -10,8 +10,11 @@ import '../../../../core/models/tenant_history_models.dart';
 import '../../../../core/services/firebase_bootstrap.dart';
 import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
+<<<<<<< HEAD
 import '../../browse_properties/providers/browse_providers.dart';
 import '../../tenant_dashboard/providers/dashboard_providers.dart';
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 import 'tenant_history_repository.dart';
 
 // UPDATED SECTION (Mini Phase 3.3 - Live Firestore Tenant History when Firebase is active)
@@ -321,9 +324,12 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
         .putIfAbsent(tenantId, () => <String>{})
         .add(requestId);
     state = AsyncData(_applySessionChanges(tenantId, current));
+<<<<<<< HEAD
     await refresh();
     ref.invalidate(tenantDashboardProvider);
     ref.invalidate(browsePropertiesProvider);
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
     return null;
   }
 

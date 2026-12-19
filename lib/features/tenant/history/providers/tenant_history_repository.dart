@@ -8,8 +8,11 @@ import '../../../../core/models/tenant_history_models.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/services/cross_user_notification_service.dart';
 import '../../../../core/services/lease_firestore_mapper.dart';
+<<<<<<< HEAD
 import '../../../../core/services/payment_rating_mapper.dart';
 import '../../../../core/services/property_firestore_mapper.dart';
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 
 abstract class TenantHistoryRepository {
   Future<TenantHistoryData> getHistory(String tenantId, {String? email});
@@ -345,6 +348,7 @@ class FirebaseTenantHistoryRepository implements TenantHistoryRepository {
         .toList()
       ..sort((a, b) => b.createdAtMillis.compareTo(a.createdAtMillis));
 
+<<<<<<< HEAD
     final paymentsSnap = await _firestore
         .collection('payments')
         .where('tenantId', isEqualTo: effectiveTenantId)
@@ -353,10 +357,12 @@ class FirebaseTenantHistoryRepository implements TenantHistoryRepository {
         .map((d) => tenantHistoryPaymentFromFirestoreMap(d.id, d.data()))
         .toList();
 
+=======
+>>>>>>> parent of 9bcdfe7 (Samia 2)
     return TenantHistoryData(
       activeLease: activeLease,
       pastTenancies: pastTenancies,
-      payments: payments,
+      payments: const [],
       requestedLeases: requestedLeases,
       vacateNoticeSubmitted: vacateSubmitted,
     );
@@ -517,8 +523,9 @@ class FirebaseTenantHistoryRepository implements TenantHistoryRepository {
       'messages': existingMsgs,
       'status': nextStatus,
       'negotiationNote': message.message,
-      'proposedRent': ?proposedRent,
-      'sharePhoneBeforeApproval': ?sharePhoneBeforeApproval,
+      if (proposedRent != null) 'proposedRent': proposedRent,
+      if (sharePhoneBeforeApproval != null)
+        'sharePhoneBeforeApproval': sharePhoneBeforeApproval,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 

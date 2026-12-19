@@ -4,23 +4,16 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/owner_workspace_models.dart';
-import '../../../../core/services/firebase_bootstrap.dart';
-import '../../../../core/services/runtime_env.dart';
 import '../../../auth/providers/auth_providers.dart';
 import 'owner_payments_repository.dart';
 
-// UPDATED SECTION (Mini Phase 3.4 - Live Firestore Owner Payments when Firebase is active)
+// TODO(Phase 3 - Member 3): Swap MockOwnerPaymentsRepository for FirebaseOwnerPaymentsRepository
 final ownerPaymentsRepositoryProvider = Provider<OwnerPaymentsRepository>(
-  (ref) {
-    if (!isFlutterTest && FirebaseBootstrap.isReady) {
-      return FirebaseOwnerPaymentsRepository();
-    }
-    return MockOwnerPaymentsRepository();
-  },
+  (ref) => MockOwnerPaymentsRepository(),
 );
 
+<<<<<<< HEAD
 final _ownerPaymentsScopeProvider =
     Provider<({String id, String name, String email})>((ref) {
   final user = ref.watch(authStateProvider).value?.user;
@@ -29,6 +22,10 @@ final _ownerPaymentsScopeProvider =
     name: user?.fullName ?? 'Property Owner',
     email: user?.email ?? '',
   );
+=======
+final _ownerEmailProvider = Provider<String>((ref) {
+  return ref.watch(authStateProvider).value?.user?.email ?? '';
+>>>>>>> parent of 9bcdfe7 (Samia 2)
 });
 
 final ownerPaymentsProvider =
@@ -42,6 +39,7 @@ class OwnerPaymentsNotifier extends AsyncNotifier<List<OwnerPaymentItem>> {
 
   @override
   Future<List<OwnerPaymentItem>> build() async {
+<<<<<<< HEAD
     final scope = ref.watch(_ownerPaymentsScopeProvider);
     final repo = ref.watch(ownerPaymentsRepositoryProvider);
     _sub?.cancel();
@@ -72,27 +70,27 @@ class OwnerPaymentsNotifier extends AsyncNotifier<List<OwnerPaymentItem>> {
       ownerId: scope.id,
       ownerEmail: scope.email,
     );
+=======
+    final email = ref.watch(_ownerEmailProvider);
+    if (_overrides.containsKey(email)) {
+      return _overrides[email]!;
+    }
+    return ref.watch(ownerPaymentsRepositoryProvider).getPayments(email);
+>>>>>>> parent of 9bcdfe7 (Samia 2)
   }
 
   Future<void> refresh() async {
-    final scope = ref.read(_ownerPaymentsScopeProvider);
-    _overrides.remove(scope.email);
+    final email = ref.read(_ownerEmailProvider);
+    _overrides.remove(email);
     state = const AsyncLoading();
     state = await AsyncValue.guard(
-      () => ref.read(ownerPaymentsRepositoryProvider).getPayments(
-            ownerId: scope.id,
-            ownerEmail: scope.email,
-          ),
+      () => ref.read(ownerPaymentsRepositoryProvider).getPayments(email),
     );
   }
 
   Future<void> confirmPayment(String paymentId) async {
-    final email = ref.read(_ownerPaymentsScopeProvider).email;
-    final repo = ref.read(ownerPaymentsRepositoryProvider);
+    final email = ref.read(_ownerEmailProvider);
     final current = state.valueOrNull ?? await future;
-    if (!isDemoAccount(email)) {
-      await repo.confirmPayment(paymentId);
-    }
     final updated = [
       for (final p in current)
         if (p.id == paymentId)
@@ -105,12 +103,8 @@ class OwnerPaymentsNotifier extends AsyncNotifier<List<OwnerPaymentItem>> {
   }
 
   Future<void> rejectPayment(String paymentId, String reason) async {
-    final email = ref.read(_ownerPaymentsScopeProvider).email;
-    final repo = ref.read(ownerPaymentsRepositoryProvider);
+    final email = ref.read(_ownerEmailProvider);
     final current = state.valueOrNull ?? await future;
-    if (!isDemoAccount(email)) {
-      await repo.rejectPayment(paymentId, reason);
-    }
     final updated = [
       for (final p in current)
         if (p.id == paymentId)
