@@ -35,7 +35,6 @@ class _RecordingOwnerLeasesRepo extends MockOwnerLeasesRepository {
     required OwnerApplicationItem app,
     required String ownerId,
     required String ownerName,
-    String ownerPhone = '',
   }) async {
     approvedAppId = app.id;
     return null;
@@ -52,7 +51,6 @@ class _RecordingOwnerLeasesRepo extends MockOwnerLeasesRepository {
     required int proposedRent,
     required String note,
     required String ownerName,
-    String? ownerPhone,
   }) async {
     lastCounterRent = proposedRent;
   }
@@ -352,6 +350,8 @@ void main() {
             sqft: 1200,
             monthlyRent: 40000,
             securityDeposit: 80000,
+            serviceCharge: 3500,
+            noticePeriod: '3 Months',
             occupied: false,
             leaseLinkToken: 'banani-33',
           ),
@@ -368,6 +368,32 @@ void main() {
     final okErr = await notifier.approveApplication('app-ok');
     expect(okErr, isNull);
     expect(repo.approvedAppId, 'app-ok');
+
+    // Verify approved active lease carries real property address, deposit, service charge & notice
+    final workspace = await container.read(ownerLeasesProvider.future);
+    final activeLease = workspace.activeLeases.firstWhere(
+      (l) => l.propertyId == 'prop-33',
+    );
+    expect(activeLease.address, 'Road 7, Banani, Dhaka');
+    expect(activeLease.securityDeposit, 80000);
+    expect(activeLease.serviceCharge, 3500);
+    expect(activeLease.noticeDays, 90);
+    expect(activeLease.tenantId, 'tenant-eligible');
+    expect(activeLease.tenantName, 'Arif Chowdhury');
+
+    // Verify counter-offer, markNidReviewed, and reject forward cleanly
+    await notifier.markNidReviewed('app-blocked');
+    expect(repo.nidReviewedAppId, 'app-blocked');
+
+    await notifier.counterOfferApplication(
+      'app-blocked',
+      proposedRent: 38500,
+      note: 'Can do 38,500 once vacate notice submitted.',
+    );
+    expect(repo.lastCounterRent, 38500);
+
+    await notifier.rejectApplication('app-blocked');
+    expect(repo.rejectedAppId, 'app-blocked');
 
     final props = await container.read(ownerPropertiesProvider.future);
     final occupiedProp = props.firstWhere((p) => p.id == 'prop-33');
@@ -417,7 +443,6 @@ void main() {
     await notifier.cancelRequestedLease('req-prop-77');
     expect(repo.lastCancelledId, 'req-prop-77');
   });
-<<<<<<< HEAD
 
   test(
       'requestedLeaseFromFirestoreMap & ownerApplicationFromFirestoreMap preserve all 6 statuses and names/IDs',
@@ -426,7 +451,6 @@ void main() {
       'pending',
       'negotiating',
       'counterOffer',
-      'ownerApproved',
       'approved',
       'rejected',
       'cancelled',
@@ -490,101 +514,4 @@ void main() {
     final allowed = await notifier.acceptCounterOffer('req-demo-2');
     expect(allowed, isNull);
   });
-
-  test(
-      'parseMoveInMonth & tenantDashboardFromAgreementMap align future move-in due dates & owner info',
-      () {
-    final now = DateTime(2026, 12, 14);
-    final feb2027 = parseMoveInMonth('February 2027', now);
-    expect(feb2027, DateTime(2027, 2, 1));
-    expect(parseMoveInMonth('Immediate', now), now);
-
-    final agreement = agreementToFirestoreMap(
-      agreementId: 'lease-future-1',
-      propertyId: 'prop-future-1',
-      propertyTitle: 'Moon House • 9B',
-      address: 'Road 7, Uttara, Dhaka',
-      ownerId: 'uid-owner-moon',
-      ownerName: 'Rafi Un Nisa',
-      ownerPhone: '01711223344',
-      tenantId: 'uid-tenant-moon',
-      tenantName: 'Sara Hasan',
-      monthlyRent: 14000,
-      securityDeposit: 28000,
-      serviceCharge: 2000,
-      startDate: feb2027,
-      endDate: DateTime(2028, 2, 1),
-    );
-
-    final dash = tenantDashboardFromAgreementMap(
-      tenantFullName: 'Sara Hasan',
-      activeAgreement: agreement,
-    );
-    expect(dash.rentDueDate, DateTime(2027, 2, 5));
-    expect(dash.monthlyRent, 14000);
-    expect(dash.serviceCharge, 2000);
-    expect(dash.activeLease?.ownerId, 'uid-owner-moon');
-    expect(dash.activeLease?.landlordPhone, '01711223344');
-
-    final hist = tenantActiveLeaseFromFirestoreMap(agreement);
-    expect(hist.agreementId, 'lease-future-1');
-    expect(hist.propertyId, 'prop-future-1');
-    expect(hist.ownerId, 'uid-owner-moon');
-    expect(hist.ownerPhone, '01711223344');
-    expect(hist.serviceCharge, 2000);
-    expect(hist.noticeDays, 60);
-    expect(hist.paymentMethod, 'bKash / Bank Transfer');
-  });
-
-  test('Completed lease requests map cleanly and format request timestamps', () {
-    final now = DateTime(2026, 12, 14, 15, 30);
-    final req = {
-      'id': 'app-comp-1',
-      'propertyId': 'prop-comp-1',
-      'propertyTitle': 'Emerald Tower',
-      'unitLabel': 'Flat 8A',
-      'address': 'Banani, Dhaka',
-      'ownerId': 'uid-owner-comp',
-      'ownerName': 'Rafiun',
-      'tenantId': 'uid-ten-comp',
-      'tenantName': 'Sara',
-      'monthlyRent': 45000,
-      'submittedAtLabel': 'Just now',
-      'createdAtMillis': now.millisecondsSinceEpoch,
-      'status': 'completed',
-    };
-    final tenantView = requestedLeaseFromFirestoreMap('app-comp-1', req);
-    expect(tenantView.status, LeaseRequestStatus.completed);
-    expect(tenantView.canCancel, isFalse);
-    expect(tenantView.requestedAtLabel, contains('14 Dec 2026'));
-
-    final ownerView = ownerApplicationFromFirestoreMap('app-comp-1', req);
-    expect(ownerView.status, OwnerApplicationStatus.completed);
-    expect(ownerView.submittedAtLabel, contains('14 Dec 2026'));
-  });
-
-  test('Confirmed agreement preserves full verified Tenant NID for connected Owner',
-      () {
-    final confirmedMap = agreementToFirestoreMap(
-      agreementId: 'lease-nid-1',
-      propertyId: 'prop-x-1',
-      propertyTitle: 'X Heights • Flat 1A',
-      address: 'Road 3, Banani, Dhaka',
-      ownerId: 'uid-x',
-      ownerName: 'Owner X',
-      tenantId: 'uid-y',
-      tenantName: 'Tenant Y',
-      tenantNid: '19922695847000182',
-      monthlyRent: 35000,
-      securityDeposit: 70000,
-      serviceCharge: 2000,
-      startDate: DateTime(2026, 12, 15),
-      endDate: DateTime(2027, 12, 15),
-    );
-    final ownerLease = ownerActiveLeaseFromFirestoreMap('lease-nid-1', confirmedMap);
-    expect(ownerLease.tenantNid, '19922695847000182');
-    expect(ownerLease.endDate.year, 2027);
-  });
-=======
->>>>>>> parent of 9bcdfe7 (Samia 2)
 }

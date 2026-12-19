@@ -9,7 +9,6 @@ import '../../../../core/models/owner_models.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
-import '../../history/providers/tenant_history_providers.dart';
 import '../providers/browse_providers.dart';
 
 class BrowsePropertiesScreen extends ConsumerStatefulWidget {
@@ -32,74 +31,6 @@ class _BrowsePropertiesScreenState
   }
 
   String _taka(num amount) => '৳${NumberFormat('#,##0').format(amount)}';
-
-  Future<void> _openLeaseLinkDialog() async {
-    final ctrl = TextEditingController();
-    final token = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        String? errorText;
-        return StatefulBuilder(
-          builder: (ctx, setModalState) => AlertDialog(
-            title: const Text('Open Lease Link'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Paste the shareable lease invite link or token shared by the property owner.',
-                  style: TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctrl,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: 'Lease Link or Code',
-                    hintText: 'Paste rentley://lease/... or link code',
-                    errorText: errorText,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
-                onPressed: () {
-                  var raw = ctrl.text.trim();
-                  if (raw.toLowerCase().startsWith('rentley://lease/')) {
-                    raw = raw.substring('rentley://lease/'.length);
-                  } else if (raw.contains('/lease/')) {
-                    raw = raw.split('/lease/').last;
-                  }
-                  raw = raw
-                      .replaceAll(RegExp(r'^/+'), '')
-                      .split('?')
-                      .first
-                      .trim();
-                  if (raw.isEmpty) {
-                    setModalState(
-                        () => errorText = 'Enter a valid lease link or token.');
-                    return;
-                  }
-                  Navigator.pop(ctx, raw);
-                },
-                child: const Text('Open Lease'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-    ctrl.dispose();
-    if (token == null || token.isEmpty || !mounted) return;
-    context.push(AppRoutes.leaseLink(token));
-  }
 
   @override
   void dispose() {
@@ -163,22 +94,7 @@ class _BrowsePropertiesScreenState
         padding: const EdgeInsets.all(16),
         children: [
           _SearchBar(controller: _searchController),
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: _openLeaseLinkDialog,
-              icon: const Icon(Icons.link_rounded, size: 18),
-              label: const Text('Open Lease Link'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.navy,
-                side: BorderSide(color: AppColors.navy.withValues(alpha: 0.25)),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           _AreaFilterChips(areas: areas, counts: areaCounts),
           if (digits.length == 17) ...[
             const SizedBox(height: 20),
@@ -484,12 +400,9 @@ class _PropertyCard extends ConsumerWidget {
   const _PropertyCard({required this.property, required this.taka});
 
   (String, Color) get _statusStyle {
-    if (property.isOccupied) {
-      return ('● On an Active Lease', Colors.orange.shade800);
-    }
     switch (property.status) {
       case PropertyStatus.readyForLease:
-        return ('● Ready for Move-in', AppColors.greenAccent);
+        return ('● Ready for Lease', AppColors.greenAccent);
       case PropertyStatus.instantLease:
         return ('⚡ Instant Lease Available', AppColors.lightBlue);
       case PropertyStatus.newListing:
@@ -501,14 +414,7 @@ class _PropertyCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final favorites = ref.watch(browseFavoritesProvider);
     final isFavorite = favorites.contains(property.id);
-    final activeLeasePropertyId =
-        ref.watch(tenantHistoryProvider).valueOrNull?.activeLease?.propertyId ??
-            '';
-    final isMyActiveLease =
-        activeLeasePropertyId.isNotEmpty && activeLeasePropertyId == property.id;
-    final (statusLabel, statusColor) = isMyActiveLease
-        ? ('● On Your Active Lease', AppColors.navy)
-        : _statusStyle;
+    final (statusLabel, _) = _statusStyle;
 
     return Container(
       decoration: BoxDecoration(
@@ -550,10 +456,8 @@ class _PropertyCard extends ConsumerWidget {
                     statusLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: (isMyActiveLease || property.isOccupied)
-                          ? statusColor
-                          : AppColors.navy,
+                    style: const TextStyle(
+                      color: AppColors.navy,
                       fontWeight: FontWeight.bold,
                       fontSize: 12,
                     ),
@@ -575,23 +479,16 @@ class _PropertyCard extends ConsumerWidget {
                           : Icons.favorite_border,
                       color: isFavorite ? Colors.red : AppColors.navy,
                     ),
-                    onPressed: () async {
-                      final added = await ref
-                          .read(wishlistProvider.notifier)
-                          .toggle(property.id);
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context)
-                        ..clearSnackBars()
-                        ..showSnackBar(
-                          SnackBar(
-                            duration: const Duration(seconds: 2),
-                            content: Text(
-                              added
-                                  ? 'Saved ${property.title} to your wishlist.'
-                                  : 'Removed ${property.title} from wishlist.',
-                            ),
-                          ),
-                        );
+                    onPressed: () {
+                      final notifier =
+                          ref.read(browseFavoritesProvider.notifier);
+                      final updated = {...favorites};
+                      if (isFavorite) {
+                        updated.remove(property.id);
+                      } else {
+                        updated.add(property.id);
+                      }
+                      notifier.state = updated;
                     },
                   ),
                 ),
@@ -639,32 +536,6 @@ class _PropertyCard extends ConsumerWidget {
                   style: const TextStyle(
                       color: AppColors.mutedText, fontSize: 13),
                 ),
-                if (isMyActiveLease) ...[
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Your Active Lease • Currently residing here',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppColors.navy,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ] else if (property.isOccupied &&
-                    property.contractInfo.trim().isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '${property.contractInfo} • Applications closed until available',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.orange.shade800,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -742,20 +613,15 @@ class _PropertyCard extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
                     onPressed: () => context.go(AppRoutes.propertyDetail(property.id)),
-                    child: Row(
+                    child: const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                            isMyActiveLease
-                                ? 'View Your Active Lease'
-                                : property.isOccupied
-                                    ? 'View Details & Wishlist'
-                                    : 'View Property & Apply',
+                        Text('View Property & Apply',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 15)),
-                        const SizedBox(width: 6),
-                        const Icon(Icons.arrow_forward, size: 18),
+                            style: TextStyle(fontSize: 15)),
+                        SizedBox(width: 6),
+                        Icon(Icons.arrow_forward, size: 18),
                       ],
                     ),
                   ),

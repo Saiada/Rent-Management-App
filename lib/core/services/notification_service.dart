@@ -19,10 +19,6 @@ class NotificationService {
           AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidSettings);
       await _plugin.initialize(initSettings);
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
       _initialized = true;
     } on MissingPluginException {
       _initialized = false;
@@ -46,8 +42,8 @@ class NotificationService {
         'Rent & Lease Reminders',
         channelDescription:
             'Notifications for rent due dates, lease approvals, and reminders.',
-        importance: Importance.high,
-        priority: Priority.high,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
       );
       const details = NotificationDetails(android: androidDetails);
       await _plugin.show(id, title, body, details);

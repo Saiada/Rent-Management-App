@@ -35,6 +35,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/logo.png
     - assets/google_logo.png
+    - assets/welcome_rental.jpeg
     - assets/app_icon.png

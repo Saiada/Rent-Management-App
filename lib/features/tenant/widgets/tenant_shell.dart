@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/routing/app_router.dart';
+import '../../../core/theme/colors.dart';
 import '../../../core/widgets/responsive.dart';
-import '../../notifications/providers/notifications_providers.dart';
 
-class TenantShell extends ConsumerWidget {
+class TenantShell extends StatelessWidget {
   final Widget child;
   final int currentIndex;
 
@@ -33,9 +32,7 @@ class TenantShell extends ConsumerWidget {
   ];
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Keep cross-user Firestore notifications listener active across all tenant tabs.
-    ref.watch(inAppNotificationsProvider);
+  Widget build(BuildContext context) {
     // UPDATED SECTION (Dark Mode Support)
     final scheme = Theme.of(context).colorScheme;
     if (Responsive.isWide(context)) {

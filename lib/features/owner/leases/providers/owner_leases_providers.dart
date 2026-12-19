@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/demo_account.dart';
@@ -44,8 +41,6 @@ final ownerLeasesProvider =
 
 class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
   final Map<String, OwnerLeasesWorkspace> _overrides = {};
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _appsSub;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _agreementsSub;
 
   Future<OwnerLeasesWorkspace> _loadWithLiveTemplates(
     String ownerId,
@@ -74,36 +69,6 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     final identity = ref.watch(_ownerIdentityProvider);
     ref.watch(ownerLeasesRepositoryProvider);
     ref.watch(ownerPropertiesRepositoryProvider);
-    _appsSub?.cancel();
-    _agreementsSub?.cancel();
-    if (!isFlutterTest &&
-        FirebaseBootstrap.isReady &&
-        !isDemoAccount(identity.email) &&
-        identity.id.isNotEmpty) {
-      Future<void> silentReload() async {
-        _overrides.remove(identity.email);
-        try {
-          final fresh =
-              await _loadWithLiveTemplates(identity.id, identity.email);
-          state = AsyncData(fresh);
-        } catch (_) {}
-      }
-
-      _appsSub = FirebaseFirestore.instance
-          .collection('applications')
-          .where('ownerId', isEqualTo: identity.id)
-          .snapshots()
-          .listen((_) => silentReload());
-      _agreementsSub = FirebaseFirestore.instance
-          .collection('agreements')
-          .where('ownerId', isEqualTo: identity.id)
-          .snapshots()
-          .listen((_) => silentReload());
-      ref.onDispose(() {
-        _appsSub?.cancel();
-        _agreementsSub?.cancel();
-      });
-    }
     if (_overrides.containsKey(identity.email)) {
       return _overrides[identity.email]!;
     }
@@ -141,34 +106,13 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
       return 'Cannot approve yet: ${app.tenantName} is on an active lease until ${app.currentLeaseEndLabel ?? 'end date'} and has not submitted 2-month vacate notice.';
     }
 
-    final isLiveFirebase =
-        !isFlutterTest && FirebaseBootstrap.isReady && !isDemoAccount(email);
     if (!isDemoAccount(email)) {
       final repoErr = await repo.approveApplication(
         app: app,
         ownerId: ownerId,
         ownerName: ownerName,
-        ownerPhone: user?.phone ?? '',
       );
       if (repoErr != null) return repoErr;
-    }
-
-    if (isLiveFirebase) {
-      final updated = current.copyWith(
-        applications: [
-          for (final a in current.applications)
-            if (a.id == applicationId)
-              a.copyWith(
-                status: OwnerApplicationStatus.ownerApproved,
-                ownerPhone: user?.phone ?? '',
-              )
-            else
-              a,
-        ],
-      );
-      _overrides[email] = updated;
-      state = AsyncData(updated);
-      return null;
     }
 
     final updatedApps = [
@@ -179,25 +123,45 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
           a,
     ];
 
+    final propsList = ref.read(ownerPropertiesProvider).valueOrNull ?? const [];
+    final propMatch =
+        propsList.where((p) => p.id == app.propertyId).firstOrNull;
+    final agreedRent = app.proposedRent ?? app.monthlyRent;
+    final parsedNoticeDays = propMatch != null
+        ? (int.tryParse(RegExp(r'\d+')
+                    .firstMatch(propMatch.noticePeriod)
+                    ?.group(0) ??
+                '') ??
+            2) *
+            30
+        : 60;
+    final parsedDurationMonths = propMatch != null
+        ? (int.tryParse(RegExp(r'\d+')
+                    .firstMatch(propMatch.minLeaseDuration)
+                    ?.group(0) ??
+                '') ??
+            12)
+        : 12;
+
     final now = DateTime.now();
     final newLease = OwnerActiveLease(
       id: 'lease-${app.propertyId}',
       propertyId: app.propertyId,
-      propertyTitle: '${app.propertyTitle} ${app.unitLabel}',
-      address: 'Dhaka',
+      propertyTitle: '${app.propertyTitle} ${app.unitLabel}'.trim(),
+      address: propMatch?.address ?? 'Dhaka',
       tenantId: app.tenantId,
       tenantName: app.tenantName,
       tenantOccupation: app.tenantOccupation,
       tenantPhone: app.tenantPhone,
       tenantEmail: app.tenantEmail,
       tenantNid: app.nidNumber,
-      monthlyRent: app.proposedRent ?? app.monthlyRent,
-      securityDeposit: (app.proposedRent ?? app.monthlyRent) * 2,
-      serviceCharge: 2000,
+      monthlyRent: agreedRent,
+      securityDeposit: propMatch?.securityDeposit ?? agreedRent * 2,
+      serviceCharge: propMatch?.serviceCharge ?? 2000,
       startDate: now,
-      endDate: DateTime(now.year + 1, now.month, now.day),
+      endDate: DateTime(now.year, now.month + parsedDurationMonths, now.day),
       paymentMethod: 'Bank Transfer / bKash',
-      noticeDays: 30,
+      noticeDays: parsedNoticeDays,
     );
 
     final updated = current.copyWith(
@@ -234,12 +198,10 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     String applicationId, {
     required int proposedRent,
     required String note,
-    bool sharePhone = false,
   }) async {
     final user = ref.read(authStateProvider).value?.user;
     final email = user?.email ?? '';
     final ownerName = user?.fullName ?? 'Owner';
-    final sharedPhone = sharePhone ? (user?.phone ?? '').trim() : '';
     final repo = ref.read(ownerLeasesRepositoryProvider);
     final current = state.valueOrNull ?? await future;
     if (!isDemoAccount(email)) {
@@ -248,7 +210,6 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
         proposedRent: proposedRent,
         note: note,
         ownerName: ownerName,
-        ownerPhone: sharedPhone.isNotEmpty ? sharedPhone : null,
       );
     }
     final updated = current.copyWith(
@@ -259,7 +220,6 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
               proposedRent: proposedRent,
               negotiationNote: 'Owner counter-offer: $note',
               status: OwnerApplicationStatus.negotiating,
-              ownerPhone: sharedPhone.isNotEmpty ? sharedPhone : a.ownerPhone,
               messages: [
                 ...a.messages,
                 LeaseNegotiationMessage(
@@ -277,109 +237,6 @@ class OwnerLeasesNotifier extends AsyncNotifier<OwnerLeasesWorkspace> {
     );
     _overrides[email] = updated;
     state = AsyncData(updated);
-  }
-
-  Future<void> sendOwnerMessage(
-    String applicationId, {
-    required String message,
-    int? proposedRent,
-    bool sharePhone = false,
-  }) async {
-    final user = ref.read(authStateProvider).value?.user;
-    final email = user?.email ?? '';
-    final ownerName = user?.fullName ?? 'Owner';
-    final sharedPhone = sharePhone ? (user?.phone ?? '').trim() : '';
-    final repo = ref.read(ownerLeasesRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
-    if (!isDemoAccount(email)) {
-      await repo.sendOwnerMessage(
-        applicationId: applicationId,
-        message: message,
-        proposedRent: proposedRent,
-        ownerName: ownerName,
-        ownerPhone: sharedPhone.isNotEmpty ? sharedPhone : null,
-      );
-    }
-    final updated = current.copyWith(
-      applications: [
-        for (final a in current.applications)
-          if (a.id == applicationId)
-            a.copyWith(
-              proposedRent: proposedRent ?? a.proposedRent,
-              negotiationNote: proposedRent != null
-                  ? 'Owner counter-offer: $message'
-                  : message,
-              status: a.status == OwnerApplicationStatus.pending ||
-                      proposedRent != null
-                  ? OwnerApplicationStatus.negotiating
-                  : a.status,
-              ownerPhone: sharedPhone.isNotEmpty ? sharedPhone : a.ownerPhone,
-              messages: [
-                ...a.messages,
-                LeaseNegotiationMessage(
-                  senderRole: 'owner',
-                  senderName: ownerName,
-                  message: message,
-                  proposedRent: proposedRent,
-                  timestampLabel: 'Just now',
-                ),
-              ],
-            )
-          else
-            a,
-      ],
-    );
-    _overrides[email] = updated;
-    state = AsyncData(updated);
-  }
-
-  Future<void> acceptVacateNotice(
-    String agreementId, {
-    DateTime? updatedEndDate,
-  }) async {
-    final email = ref.read(_ownerEmailProvider);
-    final repo = ref.read(ownerLeasesRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
-    if (!isDemoAccount(email)) {
-      await repo.acceptVacateNotice(
-        agreementId: agreementId,
-        updatedEndDate: updatedEndDate,
-      );
-    }
-    final updated = current.copyWith(
-      activeLeases: [
-        for (final l in current.activeLeases)
-          if (l.id == agreementId)
-            l.copyWith(
-              vacateNoticeSubmitted: true,
-              vacateAcceptedByOwner: true,
-              endDate: updatedEndDate ?? l.endDate,
-            )
-          else
-            l,
-      ],
-    );
-    _overrides[email] = updated;
-    state = AsyncData(updated);
-  }
-
-  Future<void> completeLeaseHandover(OwnerActiveLease lease) async {
-    final email = ref.read(_ownerEmailProvider);
-    final repo = ref.read(ownerLeasesRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
-    if (!isDemoAccount(email)) {
-      await repo.completeLeaseHandover(
-        agreementId: lease.id,
-        propertyId: lease.propertyId,
-        tenantId: lease.tenantId,
-      );
-    }
-    final updated = current.copyWith(
-      activeLeases: current.activeLeases.where((l) => l.id != lease.id).toList(),
-    );
-    _overrides[email] = updated;
-    state = AsyncData(updated);
-    ref.invalidate(ownerPropertiesProvider);
   }
 
   Future<void> markNidReviewed(String applicationId) async {

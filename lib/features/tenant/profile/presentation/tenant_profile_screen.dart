@@ -1,7 +1,6 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -32,13 +31,15 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
 
   /// TRUST SCORE FORMULA (frontend-computed until the backend ships):
   ///   80 points max from average rating quality  (avg/5 × 80)
-  /// Simple 0–100 score directly from average owner star rating:
-  /// (avgRating / 5) * 100. No reviews -> neutral 50.
+  /// + 20 points max from review volume           (min(count,10) × 2)
+  /// No reviews → neutral 50. Hard-clamped to 0–100.
   static int computeTrustScore(List<OwnerReview> reviews) {
     if (reviews.isEmpty) return 50;
     final avg =
         reviews.fold<double>(0, (s, r) => s + r.rating) / reviews.length;
-    return ((avg / 5) * 100).round().clamp(0, 100);
+    final ratingPart = (avg / 5) * 80;
+    final volumePart = min(reviews.length, 10) * 2;
+    return (ratingPart + volumePart).round().clamp(0, 100);
   }
 
   static double averageRating(List<OwnerReview> reviews) {
@@ -90,16 +91,7 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                   ),
                 )
                 .toList();
-            final seenTenantReviewKeys = <String>{};
-            final allReviews = <OwnerReview>[];
-            for (final r in [...extraOwnerReviews, ...data.reviews]) {
-              final key =
-                  '${r.authorName.trim().toLowerCase()}|${r.text.trim().toLowerCase()}|${r.rating.toStringAsFixed(1)}';
-              if (seenTenantReviewKeys.add(key)) {
-                allReviews.add(r);
-              }
-            }
-            final isFreshProfile = allReviews.isEmpty && data.totalCycles == 0;
+            final allReviews = [...extraOwnerReviews, ...data.reviews];
             final score = computeTrustScore(allReviews);
             final avg = averageRating(allReviews);
 
@@ -258,34 +250,6 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                                             );
                                         },
                                       ),
-                                      if (user?.phone.isNotEmpty == true)
-                                        IconButton(
-                                          tooltip: 'Copy Phone',
-                                          visualDensity: VisualDensity.compact,
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                            minWidth: 28,
-                                            minHeight: 28,
-                                          ),
-                                          icon: Icon(
-                                            Icons.copy_rounded,
-                                            size: 14,
-                                            color: scheme.primary,
-                                          ),
-                                          onPressed: () {
-                                            Clipboard.setData(
-                                              ClipboardData(text: user!.phone),
-                                            ).catchError((_) {});
-                                            ScaffoldMessenger.of(context)
-                                              ..clearSnackBars()
-                                              ..showSnackBar(
-                                                const SnackBar(
-                                                  content: Text(
-                                                      'Phone number copied.'),
-                                                ),
-                                              );
-                                          },
-                                        ),
                                     ],
                                   ),
                                 ],
@@ -413,21 +377,20 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                                   Text.rich(
                                     TextSpan(
                                       children: [
-                                        // UPDATED SECTION (Symmetric New State With Owner Profile)
+                                        // UPDATED SECTION (Fix Blank Trust Score Display)
                                         TextSpan(
-                                          text: isFreshProfile ? 'New' : '$score',
+                                          text: '$score',
                                           style: const TextStyle(
                                               fontSize: 32,
                                               fontWeight: FontWeight.bold,
                                               color: Colors.white),
                                         ),
-                                        if (!isFreshProfile)
-                                          const TextSpan(
-                                            text: ' / 100',
-                                            style: TextStyle(
-                                                fontSize: 14,
-                                                color: Colors.white54),
-                                          ),
+                                        const TextSpan(
+                                          text: ' / 100',
+                                          style: TextStyle(
+                                              fontSize: 14,
+                                              color: Colors.white54),
+                                        ),
                                       ],
                                     ),
                                     maxLines: 1,
@@ -440,30 +403,17 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                               children: [
                                 Row(
                                   children: [
-                                    Icon(
-                                      allReviews.isEmpty
-                                          ? Icons.star_outline_rounded
-                                          : Icons.star_rounded,
-                                      color: allReviews.isEmpty
-                                          ? Colors.white38
-                                          : Colors.amber,
-                                      size: 20,
-                                    ),
-                                    Text(
-                                      allReviews.isEmpty
-                                          ? ' —'
-                                          : ' ${avg.toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.white),
-                                    ),
+                                    const Icon(Icons.star_rounded,
+                                        color: Colors.amber, size: 20),
+                                    Text(' ${avg.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.white)),
                                   ],
                                 ),
                                 Text(
-                                  allReviews.isEmpty
-                                      ? 'No reviews yet'
-                                      : 'Based on ${allReviews.length} verified\nowner reviews',
+                                  'Based on ${allReviews.length} verified\nowner reviews',
                                   textAlign: TextAlign.right,
                                   maxLines: 2,
                                   style: const TextStyle(
@@ -480,6 +430,8 @@ class _TenantProfileScreenState extends ConsumerState<TenantProfileScreen> {
                                 '${((data.onTimePayCount / max(data.totalCycles, 1)) * 100).round()}%',
                                 'On-Time Pay',
                                 '${data.onTimePayCount} / ${data.totalCycles}'),
+                            _scoreStat('${data.unitCareRating}',
+                                'Unit Care', data.unitCareLabel),
                             _scoreStat(
                                 data.totalCycles == 0 ? '—' : '100%',
                                 'Deposit Back',

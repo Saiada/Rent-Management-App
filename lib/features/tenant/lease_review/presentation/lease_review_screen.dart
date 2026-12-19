@@ -15,9 +15,7 @@ import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
 import '../../../auth/providers/auth_providers.dart';
 import '../../../notifications/providers/notifications_providers.dart';
-import '../../browse_properties/providers/browse_providers.dart';
 import '../../history/providers/tenant_history_providers.dart';
-import '../../property_detail/providers/property_detail_providers.dart';
 import '../providers/lease_review_providers.dart';
 
 class LeaseReviewScreen extends ConsumerWidget {
@@ -68,48 +66,37 @@ class LeaseReviewScreen extends ConsumerWidget {
       await authNotifier.updatePhoneNumber(sharedPhone);
     }
 
-    try {
-      // Save to Firestore & Requested Lease BEFORE switching local LeaseReview UI to Signed
-      await historyNotifier.addRequestedLease(
-        RequestedLeaseItem(
-          id: 'req-${lease.id}',
-          propertyId: lease.id,
-          propertyTitle: lease.propertyTitle,
-          address: lease.zoneLabel,
-          ownerId: lease.ownerId,
-          landlordName: lease.landlordName,
-          monthlyRent: lease.agreedMonthlyRent.round(),
-          requestedAtLabel: 'Just now',
-          note:
-              'Applied with Verified NID ($maskedNid) — Move-in: ${result.requestedMoveInMonth}',
-          status: LeaseRequestStatus.pending,
-          requestedMoveInMonth: result.requestedMoveInMonth,
-          sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-          messages: [
-            LeaseNegotiationMessage(
-              senderRole: 'tenant',
-              senderName: tenantName,
-              message: result.sharePhoneBeforeApproval &&
-                      sharedPhone != null &&
-                      sharedPhone.isNotEmpty
-                  ? 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}. Phone shared: $sharedPhone'
-                  : 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}.',
-              timestampLabel: 'Just now',
-            ),
-          ],
-        ),
-      );
-      await leaseNotifier.signAsTenant();
-    } catch (e) {
-      if (!context.mounted) return;
-      final msg = e.toString().replaceFirst('Exception: ', '');
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(content: Text('Could not submit application: $msg')),
-        );
-      return;
-    }
+    await leaseNotifier.signAsTenant();
+    // NEW UPDATE (Requested Lease Panel + Mini Phase 4.1)
+    await historyNotifier.addRequestedLease(
+      RequestedLeaseItem(
+        id: 'req-${lease.id}',
+        propertyId: lease.id,
+        propertyTitle: lease.propertyTitle,
+        address: lease.zoneLabel,
+        ownerId: lease.ownerId,
+        landlordName: lease.landlordName,
+        monthlyRent: lease.agreedMonthlyRent.round(),
+        requestedAtLabel: 'Just now',
+        note:
+            'Applied with Verified NID ($maskedNid) — Move-in: ${result.requestedMoveInMonth}',
+        status: LeaseRequestStatus.pending,
+        requestedMoveInMonth: result.requestedMoveInMonth,
+        sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+        messages: [
+          LeaseNegotiationMessage(
+            senderRole: 'tenant',
+            senderName: tenantName,
+            message: result.sharePhoneBeforeApproval &&
+                    sharedPhone != null &&
+                    sharedPhone.isNotEmpty
+                ? 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}. Phone shared: $sharedPhone'
+                : 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}.',
+            timestampLabel: 'Just now',
+          ),
+        ],
+      ),
+    );
 
     // NEW UPDATE (Feedback #4 - Save to In-App Notifications BEFORE firing OS notification)
     notifNotifier.addNotification(
@@ -171,49 +158,38 @@ class LeaseReviewScreen extends ConsumerWidget {
       await authNotifier.updatePhoneNumber(sharedPhone);
     }
 
-    try {
-      // Save to Firestore & Requested Lease BEFORE showing negotiation-sent banner
-      await historyNotifier.addRequestedLease(
-        RequestedLeaseItem(
-          id: 'req-${lease.id}',
-          propertyId: lease.id,
-          propertyTitle: lease.propertyTitle,
-          address: lease.zoneLabel,
-          ownerId: lease.ownerId,
-          landlordName: lease.landlordName,
-          monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
-          requestedAtLabel: 'Just now',
-          note: '${result.message}$proposedLabel',
-          status: LeaseRequestStatus.negotiating,
-          requestedMoveInMonth: result.requestedMoveInMonth,
-          sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-          messages: [
-            LeaseNegotiationMessage(
-              senderRole: 'tenant',
-              senderName: tenantName,
-              message: result.message,
-              proposedRent: result.proposedRent,
-              timestampLabel: 'Just now',
-            ),
-          ],
-        ),
-      );
-      await leaseNotifier.requestNegotiation(
-        message: result.message,
-        proposedRent: result.proposedRent,
+    await leaseNotifier.requestNegotiation(
+      message: result.message,
+      proposedRent: result.proposedRent,
+      requestedMoveInMonth: result.requestedMoveInMonth,
+      sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+    );
+    // NEW UPDATE (Requested Lease Panel)
+    await historyNotifier.addRequestedLease(
+      RequestedLeaseItem(
+        id: 'req-${lease.id}',
+        propertyId: lease.id,
+        propertyTitle: lease.propertyTitle,
+        address: lease.zoneLabel,
+        ownerId: lease.ownerId,
+        landlordName: lease.landlordName,
+        monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
+        requestedAtLabel: 'Just now',
+        note: '${result.message}$proposedLabel',
+        status: LeaseRequestStatus.negotiating,
         requestedMoveInMonth: result.requestedMoveInMonth,
         sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      final msg = e.toString().replaceFirst('Exception: ', '');
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(content: Text('Could not send negotiation request: $msg')),
-        );
-      return;
-    }
+        messages: [
+          LeaseNegotiationMessage(
+            senderRole: 'tenant',
+            senderName: tenantName,
+            message: result.message,
+            proposedRent: result.proposedRent,
+            timestampLabel: 'Just now',
+          ),
+        ],
+      ),
+    );
     // NEW UPDATE (Feedback #4 - Save negotiation alert to In-App Notifications)
     notifNotifier.addNotification(
       title: 'Negotiation Request Sent',
@@ -305,124 +281,82 @@ class LeaseReviewScreen extends ConsumerWidget {
               _SignaturesSection(lease: lease),
               const SizedBox(height: 24),
               if (lease.status == LeaseReviewStatus.awaitingTenantSignature) ...[
-                Builder(
-                  builder: (context) {
-                    final liveProp = ref
-                        .watch(propertyDetailProvider(lease.id))
-                        .valueOrNull;
-                    final isUnitOccupied = liveProp?.isOccupied == true;
-                    if (isUnitOccupied) {
-                      final isWishlisted =
-                          ref.watch(wishlistProvider).contains(lease.id);
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.orange.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: Colors.orange.withValues(alpha: 0.4),
-                              ),
-                            ),
-                            child: Text(
-                              '${liveProp!.contractInfo.isNotEmpty ? liveProp.contractInfo : 'On an Active Lease'} — This unit is already leased and cannot accept applications.',
-                              style: TextStyle(
-                                color: Colors.orange.shade900,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          OutlinedButton.icon(
-                            onPressed: () => ref
-                                .read(wishlistProvider.notifier)
-                                .toggle(lease.id),
-                            icon: Icon(
-                              isWishlisted
-                                  ? Icons.favorite
-                                  : Icons.favorite_border,
-                              color: isWishlisted ? Colors.red : AppColors.navy,
-                            ),
-                            label: Text(
-                              isWishlisted
-                                  ? 'Saved in Wishlist'
-                                  : 'Save to Wishlist Instead',
-                            ),
-                          ),
-                        ],
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                if (negotiation == NegotiationStatus.requested) ...[
+                  _NegotiationPendingCard(landlordName: lease.landlordName),
+                  const SizedBox(height: 8),
+                  _DemoOwnerActions(
+                    onEdit: () => ref
+                        .read(leaseReviewProvider.notifier)
+                        .ownerEditLeaseDemo(),
+                    onReject: () => ref
+                        .read(leaseReviewProvider.notifier)
+                        .ownerRejectNegotiationDemo(),
+                  ),
+                ] else ...[
+                  // UPDATED SECTION (Mini Phase 4.1 - Apply with Verified NID CTA)
+                  _SignSection(
+                      onSign: () =>
+                          _applyWithVerifiedNid(context, ref, lease)),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.navy,
+                        side: const BorderSide(color: AppColors.lightBlue),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: () =>
+                          _requestNegotiation(context, ref, lease),
+                      icon: const Icon(Icons.handshake_outlined),
+                      label: const Text('Request Negotiation'),
+                    ),
+                  ),
+                  // NEW UPDATE (Mini Phase 2.1 - Biometric & NID Privacy Note)
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.lightBlue.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.lightBlue.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (negotiation == NegotiationStatus.requested) ...[
-                          _NegotiationPendingCard(
-                              landlordName: lease.landlordName),
-                        ] else ...[
-                          // UPDATED SECTION (Mini Phase 4.1 - Apply with Verified NID CTA)
-                          _SignSection(
-                              onSign: () =>
-                                  _applyWithVerifiedNid(context, ref, lease)),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.navy,
-                                side: const BorderSide(
-                                    color: AppColors.lightBlue),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 14),
-                              ),
-                              onPressed: () =>
-                                  _requestNegotiation(context, ref, lease),
-                              icon: const Icon(Icons.handshake_outlined),
-                              label: const Text('Request Negotiation'),
-                            ),
+                        const Icon(
+                          Icons.verified_user_outlined,
+                          size: 16,
+                          color: AppColors.lightBlue,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Applying or negotiating attaches your verified badge, masked NID, and Trust Score only — your NID photos stay private until an active lease begins.',
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      height: 1.35,
+                                    ),
                           ),
-                          // NEW UPDATE (Mini Phase 2.1 - Biometric & NID Privacy Note)
-                          const SizedBox(height: 10),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color:
-                                  AppColors.lightBlue.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: AppColors.lightBlue
-                                    .withValues(alpha: 0.25),
-                              ),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Icon(
-                                  Icons.verified_user_outlined,
-                                  size: 16,
-                                  color: AppColors.lightBlue,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Applying or negotiating attaches your verified badge, masked NID, and Trust Score only — your NID photos stay private until an active lease begins.',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(height: 1.35),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                        ),
                       ],
-                    );
-                  },
-                ),
+                    ),
+                  ),
+                  if (negotiation == NegotiationStatus.counterOffer) ...[
+                    const SizedBox(height: 8),
+                    _DemoOwnerActions(
+                      onEdit: () => ref
+                          .read(leaseReviewProvider.notifier)
+                          .ownerEditLeaseDemo(),
+                      onReject: () => ref
+                          .read(leaseReviewProvider.notifier)
+                          .ownerRejectNegotiationDemo(),
+                    ),
+                  ],
+                ],
               ] else
                 const _AwaitingLandlordCard(),
               const SizedBox(height: 16),
@@ -732,6 +666,37 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
             );
           },
           child: const Text('Send Request'),
+        ),
+      ],
+    );
+  }
+}
+
+/// DEMO ONLY — these stand in for the OWNER app. Delete when the
+/// backend lands; real responses arrive as push notifications.
+class _DemoOwnerActions extends StatelessWidget {
+  final VoidCallback onEdit;
+  final VoidCallback onReject;
+  const _DemoOwnerActions({required this.onEdit, required this.onReject});
+
+  @override
+  Widget build(BuildContext context) {
+    // UPDATED SECTION (Overflow Guard on Demo Owner Actions)
+    return Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 8,
+      children: [
+        TextButton.icon(
+          onPressed: onEdit,
+          icon: const Icon(Icons.edit_outlined, size: 16),
+          label: const Text('Demo: owner edits lease',
+              style: TextStyle(fontSize: 12)),
+        ),
+        TextButton.icon(
+          onPressed: onReject,
+          icon: const Icon(Icons.cancel_outlined, size: 16),
+          label: const Text('Demo: owner rejects',
+              style: TextStyle(fontSize: 12)),
         ),
       ],
     );

@@ -206,22 +206,17 @@ class FirebaseBrowseRepository implements BrowseRepository {
         userEmail: userEmail,
       );
     }
-    final snap = await _firestore.collection('properties').get();
-    final excluded = (excludeOwnerId ?? '').trim();
-    final listings = snap.docs
+    final snap = await _firestore
+        .collection('properties')
+        .where('occupied', isEqualTo: false)
+        .get();
+    final rawDocs = snap.docs
         .map((d) => <String, dynamic>{...d.data(), 'id': d.id})
-        .where((data) {
-          final ownerId = (data['ownerId'] as String? ?? '').trim();
-          if (excluded.isNotEmpty && ownerId == excluded) return false;
-          return true;
-        })
+        .toList();
+    final visible = filterVacantExcludingOwner(rawDocs, excludeOwnerId ?? '');
+    return visible
         .map((data) => listingFromFirestoreMap(data['id'] as String, data))
-        .toList()
-      ..sort((a, b) {
-        if (a.isOccupied == b.isOccupied) return 0;
-        return a.isOccupied ? 1 : -1;
-      });
-    return listings;
+        .toList();
   }
 
   @override

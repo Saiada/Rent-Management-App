@@ -20,8 +20,6 @@ class PropertyListing {
   final double monthlyRent;
   final double serviceCharge;
   final String rentNote;         // "Service charge ৳8,000 extra"
-  final bool isOccupied;
-  final String contractInfo;
 
   const PropertyListing({
     required this.id,
@@ -40,8 +38,6 @@ class PropertyListing {
     required this.monthlyRent,
     required this.serviceCharge,
     required this.rentNote,
-    this.isOccupied = false,
-    this.contractInfo = '',
   });
 
   String get fullTitle => '$title • $unitLabel';
@@ -64,8 +60,6 @@ class PropertyListing {
       monthlyRent: (json['monthlyRent'] as num).toDouble(),
       serviceCharge: (json['serviceCharge'] as num).toDouble(),
       rentNote: json['rentNote'] as String,
-      isOccupied: json['isOccupied'] as bool? ?? false,
-      contractInfo: json['contractInfo'] as String? ?? '',
     );
   }
 }

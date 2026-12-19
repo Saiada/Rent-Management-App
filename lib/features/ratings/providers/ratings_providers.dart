@@ -1,13 +1,40 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/rating_model.dart';
+import '../../../core/services/firebase_bootstrap.dart';
+import '../../../core/services/payment_rating_mapper.dart';
+import '../../../core/services/runtime_env.dart';
 
 final ratingsListProvider =
     NotifierProvider<RatingsNotifier, List<RatingModel>>(RatingsNotifier.new);
 
 class RatingsNotifier extends Notifier<List<RatingModel>> {
-<<<<<<< HEAD
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
+  bool _hydrated = false;
+
+  Future<void> _hydrateFromFirestore(bool Function() isDisposed) async {
+    if (_hydrated) return;
+    _hydrated = true;
+    try {
+      final snap =
+          await FirebaseFirestore.instance.collection('ratings').get();
+      if (isDisposed()) return;
+      final loaded = snap.docs
+          .map((d) => RatingModel.fromMap(d.data()))
+          .toList();
+      if (loaded.isEmpty) return;
+      final existingIds = state.map((r) => r.documentId).toSet();
+      final merged = [
+        ...state,
+        ...loaded.where((r) => !existingIds.contains(r.documentId)),
+      ];
+      state = merged;
+    } catch (_) {
+      // Non-fatal offline/unauthenticated startup check.
+    }
+  }
 
   Future<void> _persistToFirestore(RatingModel rating) async {
     try {
@@ -41,42 +68,14 @@ class RatingsNotifier extends Notifier<List<RatingModel>> {
 
   @override
   List<RatingModel> build() {
-    _sub?.cancel();
-    _sub = null;
     var disposed = false;
-    ref.onDispose(() {
-      disposed = true;
-      _sub?.cancel();
-      _sub = null;
-    });
+    ref.onDispose(() => disposed = true);
 
-    if (!isFlutterTest && FirebaseBootstrap.isReady) {
-      try {
-        _sub = FirebaseFirestore.instance
-            .collection('ratings')
-            .snapshots()
-            .listen(
-          (snap) {
-            if (disposed) return;
-            final remote = snap.docs
-                .map((d) => RatingModel.fromMap(d.data()))
-                .toList();
-            final remoteIds = remote.map((r) => r.documentId).toSet();
-            state = [
-              ...remote,
-              ...state.where((r) => !remoteIds.contains(r.documentId)),
-            ];
-          },
-          onError: (_) {},
-        );
-      } catch (_) {}
+    if (!isFlutterTest && FirebaseBootstrap.isReady && !_hydrated) {
+      unawaited(_hydrateFromFirestore(() => disposed));
     }
     return const [];
   }
-=======
-  @override
-  List<RatingModel> build() => const [];
->>>>>>> parent of 9bcdfe7 (Samia 2)
 
   /// Submits a rating and enforces deterministic duplicate and self-rating prevention.
   String? submitRating(RatingModel rating) {
@@ -96,6 +95,9 @@ class RatingsNotifier extends Notifier<List<RatingModel>> {
       return 'You have already submitted a rating for this agreement.';
     }
     state = [rating, ...state];
+    if (!isFlutterTest && FirebaseBootstrap.isReady) {
+      unawaited(_persistToFirestore(rating));
+    }
     return null;
   }
 }

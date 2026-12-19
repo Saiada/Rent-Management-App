@@ -10,8 +10,6 @@ import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
 import '../../../../core/widgets/responsive.dart';
 // NEW UPDATE (Feedback #3 - Per-property Lease Review Target)
-import '../../browse_properties/providers/browse_providers.dart';
-import '../../history/providers/tenant_history_providers.dart';
 import '../../lease_review/providers/lease_review_providers.dart';
 import '../providers/property_detail_providers.dart';
 
@@ -40,27 +38,6 @@ class PropertyDetailScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(propertyDetailProvider(propertyId));
-    final wishlist = ref.watch(wishlistProvider);
-    final activeLeasePropertyId =
-        ref.watch(tenantHistoryProvider).valueOrNull?.activeLease?.propertyId ??
-            '';
-
-    Future<void> toggleWishlist(String id, String title) async {
-      final added = await ref.read(wishlistProvider.notifier).toggle(id);
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 2),
-            content: Text(
-              added
-                  ? 'Saved $title to your wishlist.'
-                  : 'Removed $title from wishlist.',
-            ),
-          ),
-        );
-    }
 
     // UPDATED SECTION (Dark Mode Support)
     final scheme = Theme.of(context).colorScheme;
@@ -88,14 +65,23 @@ class PropertyDetailScreen extends ConsumerWidget {
         actions: [
           state.maybeWhen(
             data: (detail) {
-              final isFav = wishlist.contains(detail.id);
+              final favorites = ref.watch(propertyDetailFavoritesProvider);
+              final isFav = favorites.contains(detail.id);
               return IconButton(
-                tooltip: isFav ? 'Remove from Wishlist' : 'Save to Wishlist',
                 icon: Icon(
                   isFav ? Icons.favorite : Icons.favorite_border,
                   color: isFav ? Colors.red : AppColors.navy,
                 ),
-                onPressed: () => toggleWishlist(detail.id, detail.title),
+                onPressed: () {
+                  final updated = {...favorites};
+                  if (isFav) {
+                    updated.remove(detail.id);
+                  } else {
+                    updated.add(detail.id);
+                  }
+                  ref.read(propertyDetailFavoritesProvider.notifier).state =
+                      updated;
+                },
               );
             },
             orElse: () => const SizedBox.shrink(),
@@ -103,34 +89,25 @@ class PropertyDetailScreen extends ConsumerWidget {
         ],
       ),
       bottomNavigationBar: state.maybeWhen(
-        data: (detail) {
-          final isMyActiveLease = activeLeasePropertyId.isNotEmpty &&
-              activeLeasePropertyId == detail.id;
-          final isWishlisted = wishlist.contains(detail.id);
-          return _BottomApplyBar(
-            rentLabel: '${_taka(detail.monthlyRent)} /mo',
-            isOccupied: detail.isOccupied,
-            isMyActiveLease: isMyActiveLease,
-            isWishlisted: isWishlisted,
-            onToggleWishlist: () => toggleWishlist(detail.id, detail.title),
-            onApply: () {
-              ref.read(activeLeaseTargetProvider.notifier).state = (
-                propertyId: detail.id,
-                propertyTitle: detail.title,
-                zoneLabel: detail.address,
-                landlordName: detail.landlord.name,
-                // UPDATED SECTION (Mini Phase 3.2 - Pass Real Owner ID to Lease Review)
-                ownerId: detail.ownerId,
-                monthlyRent: detail.monthlyRent.round(),
-                securityDeposit: detail.advanceDeposit.round(),
-              );
-              ref.read(negotiationStatusProvider.notifier).state =
-                  NegotiationStatus.none;
-              ref.read(negotiationRequestProvider.notifier).state = null;
-              context.go(AppRoutes.leaseReview);
-            },
-          );
-        },
+        data: (detail) => _BottomApplyBar(
+          rentLabel: '${_taka(detail.monthlyRent)} /mo',
+          onApply: () {
+            ref.read(activeLeaseTargetProvider.notifier).state = (
+              propertyId: detail.id,
+              propertyTitle: detail.title,
+              zoneLabel: detail.address,
+              landlordName: detail.landlord.name,
+              // UPDATED SECTION (Mini Phase 3.2 - Pass Real Owner ID to Lease Review)
+              ownerId: detail.ownerId,
+              monthlyRent: detail.monthlyRent.round(),
+              securityDeposit: detail.advanceDeposit.round(),
+            );
+            ref.read(negotiationStatusProvider.notifier).state =
+                NegotiationStatus.none;
+            ref.read(negotiationRequestProvider.notifier).state = null;
+            context.go(AppRoutes.leaseReview);
+          },
+        ),
         orElse: () => const SizedBox.shrink(),
       ),
       body: state.when(
@@ -139,118 +116,48 @@ class PropertyDetailScreen extends ConsumerWidget {
           message: err.toString(),
           onRetry: () => ref.invalidate(propertyDetailProvider(propertyId)),
         ),
-        data: (detail) {
-          final isMyActiveLease = activeLeasePropertyId.isNotEmpty &&
-              activeLeasePropertyId == detail.id;
-          final isWishlisted = wishlist.contains(detail.id);
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              _PhotoSection(photoCount: detail.photoCount),
-              if (isMyActiveLease) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.navy.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.navy.withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.verified_outlined, color: AppColors.navy),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'On Your Active Lease — You are currently residing in this property under an active lease.',
-                          style: TextStyle(
-                            color: AppColors.navy,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ] else if (detail.isOccupied) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: Colors.orange.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.lock_clock_outlined,
-                          color: Colors.orange.shade800),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${detail.contractInfo.isNotEmpty ? detail.contractInfo : 'On an Active Lease'} — Applications are closed while this lease is active. Save to your wishlist to track when it becomes vacant.',
-                          style: TextStyle(
-                            color: Colors.orange.shade900,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              _HeaderSection(
-                detail: detail,
-                taka: _taka,
-                isMyActiveLease: isMyActiveLease,
-              ),
-              const SizedBox(height: 24),
-              _SpecsSection(
-                specs: detail.specs,
-                iconFor: _specIcon,
-                wide: Responsive.isWide(context),
-              ),
-              const SizedBox(height: 16),
-              _LandlordSection(landlord: detail.landlord),
-              const SizedBox(height: 16),
-              _LedgerSection(
-                detail: detail,
-                taka: _taka,
-                isMyActiveLease: isMyActiveLease,
-                isWishlisted: isWishlisted,
-                onToggleWishlist: () => toggleWishlist(detail.id, detail.title),
-                onReviewLease: () {
-                  ref.read(activeLeaseTargetProvider.notifier).state = (
-                    propertyId: detail.id,
-                    propertyTitle: detail.title,
-                    zoneLabel: detail.address,
-                    landlordName: detail.landlord.name,
-                    ownerId: detail.ownerId,
-                    monthlyRent: detail.monthlyRent.round(),
-                    securityDeposit: detail.advanceDeposit.round(),
-                  );
-                  ref.read(negotiationStatusProvider.notifier).state =
-                      NegotiationStatus.none;
-                  ref.read(negotiationRequestProvider.notifier).state = null;
-                  context.go(AppRoutes.leaseReview);
-                },
-              ),
-              const SizedBox(height: 16),
-              _AmenitiesSection(
-                amenities: detail.amenities,
-                iconFor: _amenityIcon,
-              ),
-              const SizedBox(height: 24),
-            ],
-          );
-        },
+        data: (detail) => ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _PhotoSection(photoCount: detail.photoCount),
+            const SizedBox(height: 16),
+            _HeaderSection(detail: detail, taka: _taka),
+            const SizedBox(height: 24),
+            _SpecsSection(
+              specs: detail.specs,
+              iconFor: _specIcon,
+              wide: Responsive.isWide(context),
+            ),
+            const SizedBox(height: 16),
+            _LandlordSection(landlord: detail.landlord),
+            const SizedBox(height: 16),
+            _LedgerSection(
+              detail: detail,
+              taka: _taka,
+              onReviewLease: () {
+                ref.read(activeLeaseTargetProvider.notifier).state = (
+                  propertyId: detail.id,
+                  propertyTitle: detail.title,
+                  zoneLabel: detail.address,
+                  landlordName: detail.landlord.name,
+                  ownerId: 'owner-rafiq',
+                  monthlyRent: detail.monthlyRent.round(),
+                  securityDeposit: detail.advanceDeposit.round(),
+                );
+                ref.read(negotiationStatusProvider.notifier).state =
+                    NegotiationStatus.none;
+                ref.read(negotiationRequestProvider.notifier).state = null;
+                context.go(AppRoutes.leaseReview);
+              },
+            ),
+            const SizedBox(height: 16),
+            _AmenitiesSection(
+              amenities: detail.amenities,
+              iconFor: _amenityIcon,
+            ),
+            const SizedBox(height: 24),
+          ],
+        ),
       ),
     );
   }
@@ -354,12 +261,7 @@ class _PhotoSectionState extends State<_PhotoSection> {
 class _HeaderSection extends StatelessWidget {
   final PropertyDetail detail;
   final String Function(num) taka;
-  final bool isMyActiveLease;
-  const _HeaderSection({
-    required this.detail,
-    required this.taka,
-    this.isMyActiveLease = false,
-  });
+  const _HeaderSection({required this.detail, required this.taka});
 
   @override
   Widget build(BuildContext context) {
@@ -388,47 +290,7 @@ class _HeaderSection extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            if (isMyActiveLease)
-              Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: AppColors.navy.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Text(
-                    '● On Your Active Lease',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: AppColors.navy,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13),
-                  ),
-                ),
-              )
-            else if (detail.isOccupied)
-              Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '● On an Active Lease',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: Colors.orange.shade800,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13),
-                  ),
-                ),
-              )
-            else if (detail.moveInReady)
+            if (detail.moveInReady)
               Flexible(
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -734,17 +596,11 @@ class _LandlordSection extends StatelessWidget {
 class _LedgerSection extends StatelessWidget {
   final PropertyDetail detail;
   final String Function(num) taka;
-  final bool isMyActiveLease;
-  final bool isWishlisted;
-  final VoidCallback onToggleWishlist;
   // NEW UPDATE (Feedback #3 - Per-property Lease Review Target)
   final VoidCallback onReviewLease;
   const _LedgerSection({
     required this.detail,
     required this.taka,
-    this.isMyActiveLease = false,
-    this.isWishlisted = false,
-    required this.onToggleWishlist,
     required this.onReviewLease,
   });
 
@@ -819,42 +675,18 @@ class _LedgerSection extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          // ── Lease Review entry point / Wishlist when occupied ──
+          // ── Lease Review entry point ──
           SizedBox(
             width: double.infinity,
-            child: detail.isOccupied && !isMyActiveLease
-                ? OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor:
-                          isWishlisted ? Colors.red : AppColors.navy,
-                      side: BorderSide(
-                        color: isWishlisted ? Colors.red : AppColors.navy,
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    onPressed: onToggleWishlist,
-                    icon: Icon(
-                      isWishlisted ? Icons.favorite : Icons.favorite_border,
-                    ),
-                    label: Text(
-                      isWishlisted
-                          ? 'Saved in Wishlist'
-                          : 'Save to Wishlist (Track Availability)',
-                    ),
-                  )
-                : FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.navy,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    onPressed: isMyActiveLease ? null : onReviewLease,
-                    icon: Icon(isMyActiveLease
-                        ? Icons.verified_outlined
-                        : Icons.description_outlined),
-                    label: Text(isMyActiveLease
-                        ? 'On Your Active Lease'
-                        : 'Review & Sign Lease'),
-                  ),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.navy,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              onPressed: onReviewLease,
+              icon: const Icon(Icons.description_outlined),
+              label: const Text('Review & Sign Lease'),
+            ),
           ),
         ],
       ),
@@ -930,20 +762,9 @@ class _AmenitiesSection extends StatelessWidget {
 
 class _BottomApplyBar extends StatelessWidget {
   final String rentLabel;
-  final bool isOccupied;
-  final bool isMyActiveLease;
-  final bool isWishlisted;
-  final VoidCallback onToggleWishlist;
   // NEW UPDATE (Feedback #3 - Per-property Lease Review Target)
   final VoidCallback onApply;
-  const _BottomApplyBar({
-    required this.rentLabel,
-    this.isOccupied = false,
-    this.isMyActiveLease = false,
-    this.isWishlisted = false,
-    required this.onToggleWishlist,
-    required this.onApply,
-  });
+  const _BottomApplyBar({required this.rentLabel, required this.onApply});
 
   @override
   Widget build(BuildContext context) {
@@ -985,52 +806,23 @@ class _BottomApplyBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            // UPDATED SECTION (Overflow Guard on Apply Bar + Wishlist when occupied)
+            // UPDATED SECTION (Overflow Guard on Apply Bar)
             Flexible(
               flex: 2,
-              child: (isOccupied && !isMyActiveLease)
-                  ? OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor:
-                            isWishlisted ? Colors.red : AppColors.navy,
-                        side: BorderSide(
-                          color: isWishlisted ? Colors.red : AppColors.navy,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 14),
-                      ),
-                      onPressed: onToggleWishlist,
-                      icon: Icon(
-                        isWishlisted ? Icons.favorite : Icons.favorite_border,
-                        size: 18,
-                      ),
-                      label: Text(
-                        isWishlisted ? 'Wishlisted' : 'Save to Wishlist',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    )
-                  : FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.navy,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 14),
-                      ),
-                      onPressed: isMyActiveLease ? null : onApply,
-                      icon: Icon(
-                        isMyActiveLease
-                            ? Icons.verified_outlined
-                            : Icons.badge_outlined,
-                        size: 18,
-                      ),
-                      label: Text(
-                        isMyActiveLease
-                            ? 'On Your Active Lease'
-                            : 'Apply with Verified NID',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.navy,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 14),
+                ),
+                onPressed: onApply,
+                icon: const Icon(Icons.badge_outlined, size: 18),
+                label: const Text(
+                  'Apply with Verified NID',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
           ],
         ),

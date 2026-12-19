@@ -55,9 +55,6 @@ class AppUser {
   final int ratingCount;
   final bool profileSetupComplete;
   final NidInfo? nid;
-  final bool hasActiveLease;
-  final String? activeLeaseTitle;
-  final bool vacateNoticeSubmitted;
 
   const AppUser({
     required this.id,
@@ -70,9 +67,6 @@ class AppUser {
     this.ratingCount = 0,
     this.profileSetupComplete = false,
     this.nid,
-    this.hasActiveLease = false,
-    this.activeLeaseTitle,
-    this.vacateNoticeSubmitted = false,
   }) : roles = roles ?? const [];
 
   /// Effective roles assigned to this single Firebase Auth identity.
@@ -106,9 +100,6 @@ class AppUser {
       nid: json['nid'] == null
           ? null
           : NidInfo.fromJson(json['nid'] as Map<String, dynamic>),
-      hasActiveLease: json['hasActiveLease'] as bool? ?? false,
-      activeLeaseTitle: json['activeLeaseTitle'] as String?,
-      vacateNoticeSubmitted: json['vacateNoticeSubmitted'] as bool? ?? false,
     );
   }
 
@@ -123,13 +114,9 @@ class AppUser {
         'ratingCount': ratingCount,
         'profileSetupComplete': profileSetupComplete,
         'nid': nid?.toJson(),
-        'hasActiveLease': hasActiveLease,
-        'activeLeaseTitle': activeLeaseTitle,
-        'vacateNoticeSubmitted': vacateNoticeSubmitted,
       };
 
   AppUser copyWith({
-    String? id,
     String? fullName,
     AccountType? accountType,
     List<AccountType>? roles,
@@ -138,9 +125,6 @@ class AppUser {
     int? ratingCount,
     bool? profileSetupComplete,
     NidInfo? nid,
-    bool? hasActiveLease,
-    String? activeLeaseTitle,
-    bool? vacateNoticeSubmitted,
   }) {
     final nextRole = accountType ?? this.accountType;
     final nextRoles = List<AccountType>.from(roles ?? effectiveRoles);
@@ -148,7 +132,7 @@ class AppUser {
       nextRoles.add(nextRole);
     }
     return AppUser(
-      id: id ?? this.id,
+      id: id,
       fullName: fullName ?? this.fullName,
       email: email,
       accountType: nextRole,
@@ -158,10 +142,6 @@ class AppUser {
       ratingCount: ratingCount ?? this.ratingCount,
       profileSetupComplete: profileSetupComplete ?? this.profileSetupComplete,
       nid: nid ?? this.nid,
-      hasActiveLease: hasActiveLease ?? this.hasActiveLease,
-      activeLeaseTitle: activeLeaseTitle ?? this.activeLeaseTitle,
-      vacateNoticeSubmitted:
-          vacateNoticeSubmitted ?? this.vacateNoticeSubmitted,
     );
   }
 }

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -12,12 +11,9 @@ import '../../../../core/services/biometric_service.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/empty_view.dart';
 import '../../../../core/widgets/error_view.dart';
-import '../../../../core/widgets/lease_communication_sheet.dart';
 import '../../../../core/widgets/loading_view.dart';
-import '../../../auth/providers/auth_providers.dart';
 import '../../../ratings/presentation/rate_user_sheet.dart';
 import '../providers/tenant_history_providers.dart';
-import 'tenant_active_lease_detail_screen.dart';
 
 class TenantHistoryScreen extends ConsumerStatefulWidget {
   const TenantHistoryScreen({super.key});
@@ -411,53 +407,6 @@ class _ActiveLeaseCard extends ConsumerWidget {
                               style: const TextStyle(
                                   color: AppColors.mutedText, fontSize: 12),
                             ),
-                            if (lease.ownerPhone.trim().isNotEmpty)
-                              Row(
-                                children: [
-                                  const Icon(Icons.phone_outlined,
-                                      size: 13, color: AppColors.greenAccent),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      lease.ownerPhone,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: AppColors.navy,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Copy Owner Phone',
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 26,
-                                      minHeight: 26,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.copy_rounded,
-                                      size: 14,
-                                      color: AppColors.navy,
-                                    ),
-                                    onPressed: () {
-                                      Clipboard.setData(
-                                        ClipboardData(text: lease.ownerPhone),
-                                      ).catchError((_) {});
-                                      ScaffoldMessenger.of(context)
-                                        ..clearSnackBars()
-                                        ..showSnackBar(
-                                          const SnackBar(
-                                            content:
-                                                Text('Phone number copied.'),
-                                          ),
-                                        );
-                                    },
-                                  ),
-                                ],
-                              ),
                           ],
                         ),
                       ),
@@ -466,13 +415,8 @@ class _ActiveLeaseCard extends ConsumerWidget {
                         tooltip: 'View Owner Profile',
                         icon: const Icon(Icons.person_search_outlined,
                             color: AppColors.navy),
-                        onPressed: () => context.push(
-                          AppRoutes.ownerProfile(
-                            lease.ownerId.isNotEmpty
-                                ? lease.ownerId
-                                : 'owner-rafiq',
-                          ),
-                        ),
+                        onPressed: () =>
+                            context.go(AppRoutes.ownerProfile('owner-rafiq')),
                       ),
                     ],
                   ),
@@ -482,7 +426,7 @@ class _ActiveLeaseCard extends ConsumerWidget {
                   children: [
                     Expanded(
                       child: _moneyTile('Monthly Rent',
-                          '${taka(lease.monthlyRent)}/mo', 'Service charge: ${taka(lease.serviceCharge)}'),
+                          '${taka(lease.monthlyRent)}/mo', 'Paid on 1st of month'),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -602,15 +546,9 @@ class _ActiveLeaseCard extends ConsumerWidget {
                     onPressed: () => showRateUserSheet(
                       context: context,
                       ref: ref,
-                      agreementId: lease.agreementId.isNotEmpty
-                          ? lease.agreementId
-                          : 'lease-demo-001',
-                      propertyId: lease.propertyId.isNotEmpty
-                          ? lease.propertyId
-                          : 'prop-001',
-                      toUid: lease.ownerId.isNotEmpty
-                          ? lease.ownerId
-                          : 'owner-rafiq',
+                      agreementId: 'lease-demo-001',
+                      propertyId: 'prop-001',
+                      toUid: 'owner-rafiq',
                       targetName: lease.landlordName,
                       fromRole: AccountType.tenant,
                     ),
@@ -624,23 +562,21 @@ class _ActiveLeaseCard extends ConsumerWidget {
                     Expanded(
                       // UPDATED SECTION (Mini Phase 2.1 - Show Vacate Notice Submitted state)
                       child: vacateNoticeSubmitted
-                          ? Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  const Icon(Icons.check_circle_outline,
+                                  Icon(Icons.check_circle_outline,
                                       color: AppColors.greenAccent, size: 18),
-                                  const SizedBox(width: 6),
+                                  SizedBox(width: 6),
                                   Flexible(
                                     child: Text(
-                                      lease.vacateAcceptedByOwner
-                                          ? 'Vacate Accepted by Owner ✓ (${fmt.format(lease.leaseEnd)})'
-                                          : '2-Month Vacate Notice Submitted ✓',
+                                      '2-Month Vacate Notice Submitted ✓',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       textAlign: TextAlign.center,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         color: AppColors.greenAccent,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -675,13 +611,7 @@ class _ActiveLeaseCard extends ConsumerWidget {
                     ),
                     Expanded(
                       child: InkWell(
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                TenantActiveLeaseDetailScreen(lease: lease),
-                          ),
-                        ),
+                        onTap: () => context.go(AppRoutes.leaseReview),
                         child: const Padding(
                           padding: EdgeInsets.symmetric(vertical: 10),
                           child: Row(
@@ -904,18 +834,6 @@ class _PaymentsTab extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                                 color: AppColors.mutedText, fontSize: 12)),
-                        if (p.status == PaymentStatusKind.rejected &&
-                            p.rejectionReason.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            'Reason: ${p.rejectionReason}',
-                            style: const TextStyle(
-                              color: AppColors.redAccent,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -934,7 +852,6 @@ class _PaymentsTab extends StatelessWidget {
       PaymentStatusKind.approved => ('APPROVED', AppColors.greenAccent),
       PaymentStatusKind.cashConfirmed =>
         ('CASH CONFIRMED', AppColors.greenAccent),
-      PaymentStatusKind.rejected => ('REJECTED', AppColors.redAccent),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1021,38 +938,6 @@ class _RequestedLeasesTab extends ConsumerWidget {
       ..showSnackBar(
         SnackBar(content: Text('Reply sent to ${item.landlordName}.')),
       );
-  }
-
-  Future<void> _openMessagesSheet(
-    BuildContext context,
-    WidgetRef ref,
-    RequestedLeaseItem item,
-  ) async {
-    final tenantName =
-        ref.read(authStateProvider).value?.user?.fullName ?? 'Tenant';
-    await LeaseCommunicationSheet.show(
-      context,
-      title: 'Messages • ${item.landlordName}',
-      subtitle: item.propertyTitle,
-      currentUserRole: 'tenant',
-      currentUserName: tenantName,
-      initialMessages: item.messages,
-      canWrite: item.canCancel,
-      initialSharePhone: item.sharePhoneBeforeApproval,
-      sharePhoneLabel: 'Share my phone number with owner',
-      initialProposedRent: item.counterOfferRent,
-      onSend: ({
-        required String message,
-        int? proposedRent,
-        required bool sharePhone,
-      }) =>
-          ref.read(tenantHistoryProvider.notifier).replyToNegotiation(
-                requestId: item.id,
-                message: message,
-                proposedRent: proposedRent,
-                sharePhone: sharePhone,
-              ),
-    );
   }
 
   @override
@@ -1166,7 +1051,7 @@ class _RequestedLeasesTab extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        _requestStatusBadge(item),
+                        _requestStatusBadge(item.status),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -1208,15 +1093,11 @@ class _RequestedLeasesTab extends ConsumerWidget {
                       children: [
                         Icon(
                           (item.status == LeaseRequestStatus.approved ||
-                                  item.status ==
-                                      LeaseRequestStatus.ownerApproved ||
                                   item.sharePhoneBeforeApproval)
                               ? Icons.phone_enabled_outlined
                               : Icons.lock_outline,
                           size: 13,
                           color: (item.status == LeaseRequestStatus.approved ||
-                                  item.status ==
-                                      LeaseRequestStatus.ownerApproved ||
                                   item.sharePhoneBeforeApproval)
                               ? AppColors.greenAccent
                               : scheme.onSurfaceVariant,
@@ -1225,8 +1106,6 @@ class _RequestedLeasesTab extends ConsumerWidget {
                         Expanded(
                           child: Text(
                             (item.status == LeaseRequestStatus.approved ||
-                                    item.status ==
-                                        LeaseRequestStatus.ownerApproved ||
                                     item.sharePhoneBeforeApproval)
                                 ? 'Phone number shared with owner'
                                 : 'Phone hidden until approval — use thread to message',
@@ -1238,54 +1117,6 @@ class _RequestedLeasesTab extends ConsumerWidget {
                         ),
                       ],
                     ),
-                    if (item.ownerPhone.trim().isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(Icons.call_outlined,
-                              size: 13, color: AppColors.greenAccent),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              'Owner Phone: ${item.ownerPhone}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: scheme.onSurface,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Copy Owner Phone',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 26,
-                              minHeight: 26,
-                            ),
-                            icon: Icon(
-                              Icons.copy_rounded,
-                              size: 14,
-                              color: scheme.primary,
-                            ),
-                            onPressed: () {
-                              Clipboard.setData(
-                                ClipboardData(text: item.ownerPhone),
-                              ).catchError((_) {});
-                              ScaffoldMessenger.of(context)
-                                ..clearSnackBars()
-                                ..showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Phone number copied.'),
-                                  ),
-                                );
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
                     if (item.messages.isNotEmpty) ...[
                       // NEW UPDATE (Mini Phase 4.1 - Initial Communication Thread)
                       const SizedBox(height: 8),
@@ -1337,103 +1168,6 @@ class _RequestedLeasesTab extends ConsumerWidget {
                             color: scheme.onSurface,
                             fontSize: 12.5,
                           ),
-                        ),
-                      ),
-                    ],
-                    if (item.status == LeaseRequestStatus.ownerApproved) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: AppColors.greenAccent.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: AppColors.greenAccent.withValues(alpha: 0.4),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${item.landlordName} approved your lease for ${item.propertyTitle}! Confirm to activate it as your active rental (or decline to choose another).',
-                              style: TextStyle(
-                                color: scheme.onSurface,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: AppColors.greenAccent,
-                                      foregroundColor: Colors.white,
-                                    ),
-                                    onPressed: () async {
-                                      final blockReason = await ref
-                                          .read(tenantHistoryProvider.notifier)
-                                          .confirmApprovedLease(item.id);
-                                      if (!context.mounted) return;
-                                      if (blockReason != null) {
-                                        showDialog<void>(
-                                          context: context,
-                                          builder: (ctx) => AlertDialog(
-                                            title: const Text(
-                                                'One Active Lease Rule'),
-                                            content: Text(blockReason),
-                                            actions: [
-                                              FilledButton(
-                                                onPressed: () =>
-                                                    Navigator.pop(ctx),
-                                                child: const Text('OK'),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                        return;
-                                      }
-                                      ScaffoldMessenger.of(context)
-                                        ..clearSnackBars()
-                                        ..showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              'Lease confirmed & active for ${item.propertyTitle}!',
-                                            ),
-                                          ),
-                                        );
-                                    },
-                                    icon: const Icon(
-                                      Icons.check_circle_outline,
-                                      size: 18,
-                                    ),
-                                    label: const Text('Confirm Lease'),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: Colors.red,
-                                    side: const BorderSide(color: Colors.red),
-                                  ),
-                                  onPressed: () async {
-                                    await ref
-                                        .read(tenantHistoryProvider.notifier)
-                                        .declineApprovedLease(item.id);
-                                    if (!context.mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Lease offer declined.'),
-                                      ),
-                                    );
-                                  },
-                                  child: const Text('Decline'),
-                                ),
-                              ],
-                            ),
-                          ],
                         ),
                       ),
                     ],
@@ -1520,21 +1254,8 @@ class _RequestedLeasesTab extends ConsumerWidget {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            _openMessagesSheet(context, ref, item),
-                        icon: const Icon(
-                          Icons.forum_outlined,
-                          size: 16,
-                        ),
-                        label: Text('Messages (${item.messages.length})'),
-                      ),
-                    ),
                     if (item.canCancel) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 12),
                       Row(
                         children: [
                           Expanded(
@@ -1572,27 +1293,15 @@ class _RequestedLeasesTab extends ConsumerWidget {
     );
   }
 
-  Widget _requestStatusBadge(RequestedLeaseItem item) {
-    final isNegDeclined = item.status == LeaseRequestStatus.rejected &&
-        (item.messages.any((m) => m.proposedRent != null) ||
-            (item.note?.toLowerCase().contains('negotiat') ?? false) ||
-            (item.note?.toLowerCase().contains('proposed') ?? false));
-    final (label, color) = switch (item.status) {
+  Widget _requestStatusBadge(LeaseRequestStatus status) {
+    final (label, color) = switch (status) {
       LeaseRequestStatus.pending => ('Pending', Colors.orange),
       LeaseRequestStatus.negotiating => ('Negotiating', AppColors.lightBlue),
       // NEW UPDATE (Mini Phase 2.1 - Counter-Offer badge)
       LeaseRequestStatus.counterOffer => ('Counter-Offer', AppColors.amberAccent),
-      LeaseRequestStatus.ownerApproved => (
-          'Owner Approved — Confirm',
-          AppColors.greenAccent
-        ),
       LeaseRequestStatus.cancelled => ('Cancelled', Colors.grey),
       LeaseRequestStatus.approved => ('Approved', AppColors.greenAccent),
-      LeaseRequestStatus.completed => ('Completed', AppColors.navy),
-      LeaseRequestStatus.rejected => (
-          isNegDeclined ? 'Negotiation Declined' : 'Application Declined',
-          Colors.red
-        ),
+      LeaseRequestStatus.rejected => ('Rejected', Colors.red),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

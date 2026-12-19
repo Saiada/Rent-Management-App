@@ -59,7 +59,7 @@ class OwnerProfileScreen extends ConsumerWidget {
           onRetry: () => ref.invalidate(ownerProfileProvider(ownerId)),
         ),
         data: (owner) {
-          // NEW UPDATE (Mutual Ratings — Deduplicate Live Reviews & Sync Header Count)
+          // NEW UPDATE (Mutual Ratings — Tenant -> Owner & Facilities)
           final extraReviews = allSubmittedRatings
               .where((r) =>
                   r.toUid == owner.id && r.fromRole == AccountType.tenant)
@@ -74,24 +74,7 @@ class OwnerProfileScreen extends ConsumerWidget {
                 ),
               )
               .toList();
-          final seenKeys = <String>{};
-          final mergedReviews = <OwnerReviewItem>[];
-          for (final r in [...extraReviews, ...owner.reviews]) {
-            final key =
-                '${r.authorName.trim().toLowerCase()}|${r.text.trim().toLowerCase()}|${r.rating.toStringAsFixed(1)}';
-            if (seenKeys.add(key)) {
-              mergedReviews.add(r);
-            }
-          }
-          final effectiveReviewCount =
-              mergedReviews.isEmpty ? owner.reviewCount : mergedReviews.length;
-          final effectiveRating = mergedReviews.isEmpty
-              ? owner.rating
-              : double.parse(
-                  (mergedReviews.fold<double>(0, (s, r) => s + r.rating) /
-                          mergedReviews.length)
-                      .toStringAsFixed(2),
-                );
+          final mergedReviews = [...extraReviews, ...owner.reviews];
 
           final isConnectedInLease = activeLease != null &&
               activeLease.landlordName.trim().toLowerCase() ==
@@ -108,8 +91,6 @@ class OwnerProfileScreen extends ConsumerWidget {
                   owner: owner,
                   maskedNid: _masked(owner.nidNumber),
                   canViewNid: isConnectedInLease,
-                  ratingOverride: effectiveRating,
-                  reviewCountOverride: effectiveReviewCount,
                 ),
                 const SizedBox(height: 12),
                 _StatsRow(owner: owner),
@@ -157,14 +138,10 @@ class _OwnerHeaderCard extends StatelessWidget {
   final String maskedNid;
   // UPDATED SECTION (Owner NID Visibility After Lease Connection)
   final bool canViewNid;
-  final double? ratingOverride;
-  final int? reviewCountOverride;
   const _OwnerHeaderCard({
     required this.owner,
     required this.maskedNid,
     required this.canViewNid,
-    this.ratingOverride,
-    this.reviewCountOverride,
   });
 
   @override
@@ -226,14 +203,13 @@ class _OwnerHeaderCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               const Icon(Icons.star_rounded, color: Colors.amber, size: 20),
-              Text(' ${ratingOverride ?? owner.rating}',
+              Text(' ${owner.rating}',
                   style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                       color: AppColors.navy)),
               Flexible(
-                child: Text(
-                    '  •  ${reviewCountOverride ?? owner.reviewCount} verified tenant reviews',
+                child: Text('  •  ${owner.reviewCount} verified tenant reviews',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
