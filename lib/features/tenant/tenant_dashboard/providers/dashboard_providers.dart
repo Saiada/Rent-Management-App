@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/tenant_dashboard_models.dart';
 import '../../../../core/services/firebase_bootstrap.dart';
 import '../../../../core/services/runtime_env.dart';
@@ -34,10 +38,33 @@ final tenantDashboardProvider =
 );
 
 class TenantDashboardNotifier extends AsyncNotifier<TenantDashboardData> {
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
+
   @override
   Future<TenantDashboardData> build() {
     final repo = ref.watch(dashboardRepositoryProvider);
     final scope = ref.watch(_dashboardUserScopeProvider);
+    _sub?.cancel();
+    if (!isFlutterTest &&
+        FirebaseBootstrap.isReady &&
+        !isDemoAccount(scope.email) &&
+        scope.id.isNotEmpty) {
+      _sub = FirebaseFirestore.instance
+          .collection('agreements')
+          .where('tenantId', isEqualTo: scope.id)
+          .snapshots()
+          .listen((_) async {
+        try {
+          final latest = await repo.getDashboardData(
+            scope.id,
+            email: scope.email,
+            fullName: scope.fullName,
+          );
+          state = AsyncData(latest);
+        } catch (_) {}
+      });
+      ref.onDispose(() => _sub?.cancel());
+    }
     return repo.getDashboardData(
       scope.id,
       email: scope.email,

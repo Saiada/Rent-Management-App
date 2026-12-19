@@ -1,9 +1,75 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
+
 import '../models/application_model.dart';
 import '../models/owner_workspace_models.dart';
 import '../models/tenant_dashboard_models.dart';
 import '../models/tenant_history_models.dart';
 
+int _extractMillis(dynamic rawMillis, dynamic rawTs) {
+  if (rawMillis is int && rawMillis > 0) return rawMillis;
+  if (rawMillis is num && rawMillis > 0) return rawMillis.toInt();
+  if (rawTs is Timestamp) return rawTs.millisecondsSinceEpoch;
+  return 0;
+}
+
+String formatRequestDateTimeLabel(int millis, String? stored) {
+  final clean = (stored ?? '').trim();
+  if (millis > 0 && (clean.isEmpty || clean == 'Just now')) {
+    return DateFormat('dd MMM yyyy, hh:mm a')
+        .format(DateTime.fromMillisecondsSinceEpoch(millis));
+  }
+  return clean.isNotEmpty ? clean : 'Just now';
+}
+
 // NEW UPDATE (Mini Phase 3.3 - Canonical Bidirectional Lease & Application Mappers)
+DateTime parseMoveInMonth(String? raw, DateTime fallback) {
+  final text = (raw ?? '').trim();
+  if (text.isEmpty || text.toLowerCase().contains('immediate')) {
+    return fallback;
+  }
+  const months = <String, int>{
+    'january': 1,
+    'jan': 1,
+    'february': 2,
+    'feb': 2,
+    'march': 3,
+    'mar': 3,
+    'april': 4,
+    'apr': 4,
+    'may': 5,
+    'june': 6,
+    'jun': 6,
+    'july': 7,
+    'jul': 7,
+    'august': 8,
+    'aug': 8,
+    'september': 9,
+    'sep': 9,
+    'sept': 9,
+    'october': 10,
+    'oct': 10,
+    'november': 11,
+    'nov': 11,
+    'december': 12,
+    'dec': 12,
+  };
+  final lower = text.toLowerCase();
+  int? monthNum;
+  for (final entry in months.entries) {
+    if (RegExp('\\b${entry.key}\\b').hasMatch(lower)) {
+      monthNum = entry.value;
+      break;
+    }
+  }
+  final yearMatch = RegExp(r'\b(20\d{2})\b').firstMatch(lower);
+  if (monthNum == null) return fallback;
+  final year = yearMatch != null
+      ? int.parse(yearMatch.group(1)!)
+      : (monthNum < fallback.month ? fallback.year + 1 : fallback.year);
+  return DateTime(year, monthNum, 1);
+}
+
 Map<String, dynamic> messageToMap(LeaseNegotiationMessage msg) => {
       'senderRole': msg.senderRole,
       'senderName': msg.senderName,
@@ -121,7 +187,9 @@ LeaseRequestStatus _parseTenantStatus(String? raw) {
 
 OwnerApplicationStatus _parseOwnerStatus(String? raw) {
   return switch (raw) {
+    'ownerApproved' => OwnerApplicationStatus.ownerApproved,
     'approved' => OwnerApplicationStatus.approved,
+    'completed' => OwnerApplicationStatus.completed,
     'rejected' || 'cancelled' => OwnerApplicationStatus.rejected,
     'negotiating' || 'counterOffer' => OwnerApplicationStatus.negotiating,
     _ => OwnerApplicationStatus.pending,
@@ -137,6 +205,7 @@ RequestedLeaseItem requestedLeaseFromFirestoreMap(
       ? fullTitle
       : '${data['propertyTitle'] ?? 'Property'}${(data['unitLabel'] as String? ?? '').isNotEmpty ? ' • ${data['unitLabel']}' : ''}';
   final rawMessages = data['messages'] as List<dynamic>? ?? const [];
+  final millis = _extractMillis(data['createdAtMillis'], data['createdAt']);
 
   return RequestedLeaseItem(
     id: data['id'] as String? ?? docId,
@@ -145,8 +214,12 @@ RequestedLeaseItem requestedLeaseFromFirestoreMap(
     address: data['address'] as String? ?? '',
     ownerId: data['ownerId'] as String? ?? '',
     landlordName: data['ownerName'] as String? ?? 'Property Owner',
+    ownerPhone: data['ownerPhone'] as String? ?? '',
     monthlyRent: (data['monthlyRent'] as num?)?.toInt() ?? 0,
-    requestedAtLabel: data['submittedAtLabel'] as String? ?? 'Just now',
+    requestedAtLabel: formatRequestDateTimeLabel(
+      millis,
+      data['submittedAtLabel'] as String?,
+    ),
     note: data['negotiationNote'] as String?,
     status: _parseTenantStatus(data['status'] as String?),
     requestedMoveInMonth:
@@ -159,6 +232,7 @@ RequestedLeaseItem requestedLeaseFromFirestoreMap(
         .whereType<Map<String, dynamic>>()
         .map(messageFromMap)
         .toList(),
+    createdAtMillis: millis,
   );
 }
 
@@ -167,6 +241,7 @@ OwnerApplicationItem ownerApplicationFromFirestoreMap(
   Map<String, dynamic> data,
 ) {
   final rawMessages = data['messages'] as List<dynamic>? ?? const [];
+  final millis = _extractMillis(data['createdAtMillis'], data['createdAt']);
   return OwnerApplicationItem(
     id: data['id'] as String? ?? docId,
     propertyId: data['propertyId'] as String? ?? '',
@@ -183,7 +258,10 @@ OwnerApplicationItem ownerApplicationFromFirestoreMap(
     monthlyRent: (data['monthlyRent'] as num?)?.toInt() ?? 0,
     proposedRent: (data['proposedRent'] as num?)?.toInt(),
     negotiationNote: data['negotiationNote'] as String?,
-    submittedAtLabel: data['submittedAtLabel'] as String? ?? 'Just now',
+    submittedAtLabel: formatRequestDateTimeLabel(
+      millis,
+      data['submittedAtLabel'] as String?,
+    ),
     status: _parseOwnerStatus(data['status'] as String?),
     requestedMoveInMonth:
         data['requestedMoveInMonth'] as String? ?? 'Immediate',
@@ -192,10 +270,12 @@ OwnerApplicationItem ownerApplicationFromFirestoreMap(
     vacateNoticeSubmitted: data['vacateNoticeSubmitted'] as bool? ?? false,
     sharePhoneBeforeApproval:
         data['sharePhoneBeforeApproval'] as bool? ?? false,
+    ownerPhone: data['ownerPhone'] as String? ?? '',
     messages: rawMessages
         .whereType<Map<String, dynamic>>()
         .map(messageFromMap)
         .toList(),
+    createdAtMillis: millis,
   );
 }
 
@@ -206,6 +286,7 @@ Map<String, dynamic> agreementToFirestoreMap({
   required String address,
   required String ownerId,
   required String ownerName,
+  String ownerPhone = '',
   double ownerRating = 4.9,
   required String tenantId,
   required String tenantName,
@@ -221,6 +302,7 @@ Map<String, dynamic> agreementToFirestoreMap({
   String paymentMethod = 'bKash / Bank Transfer',
   int noticeDays = 60,
   bool vacateNoticeSubmitted = false,
+  bool vacateAcceptedByOwner = false,
   String status = 'active',
 }) {
   return {
@@ -230,6 +312,7 @@ Map<String, dynamic> agreementToFirestoreMap({
     'address': address,
     'ownerId': ownerId,
     'ownerName': ownerName,
+    'ownerPhone': ownerPhone,
     'ownerRating': ownerRating,
     'tenantId': tenantId,
     'tenantName': tenantName,
@@ -245,6 +328,7 @@ Map<String, dynamic> agreementToFirestoreMap({
     'paymentMethod': paymentMethod,
     'noticeDays': noticeDays,
     'vacateNoticeSubmitted': vacateNoticeSubmitted,
+    'vacateAcceptedByOwner': vacateAcceptedByOwner,
     'status': status,
   };
 }
@@ -283,24 +367,36 @@ OwnerActiveLease ownerActiveLeaseFromFirestoreMap(
     paymentMethod:
         data['paymentMethod'] as String? ?? 'bKash / Bank Transfer',
     noticeDays: (data['noticeDays'] as num?)?.toInt() ?? 60,
+    vacateNoticeSubmitted: data['vacateNoticeSubmitted'] as bool? ?? false,
+    vacateAcceptedByOwner: data['vacateAcceptedByOwner'] as bool? ?? false,
+    ownerPhone: data['ownerPhone'] as String? ?? '',
   );
 }
 
 ActiveLeaseInfo tenantActiveLeaseFromFirestoreMap(Map<String, dynamic> data) {
   final now = DateTime.now();
   return ActiveLeaseInfo(
+    agreementId: data['id'] as String? ?? '',
+    propertyId: data['propertyId'] as String? ?? '',
     title: data['propertyTitle'] as String? ?? 'Active Lease',
     address: data['address'] as String? ?? 'Dhaka',
+    ownerId: data['ownerId'] as String? ?? '',
     landlordName: data['ownerName'] as String? ?? 'Property Owner',
+    ownerPhone: data['ownerPhone'] as String? ?? '',
     landlordRating: (data['ownerRating'] as num?)?.toDouble() ?? 4.9,
     photoUrl: '',
     monthlyRent: (data['monthlyRent'] as num?)?.toInt() ?? 0,
+    serviceCharge: (data['serviceCharge'] as num?)?.toInt() ?? 0,
     escrowDeposit: (data['securityDeposit'] as num?)?.toInt() ?? 0,
     leaseStart: _dateFromMillis(data['startDateMillis'], now),
     leaseEnd: _dateFromMillis(
       data['endDateMillis'],
       DateTime(now.year + 1, now.month, now.day),
     ),
+    noticeDays: (data['noticeDays'] as num?)?.toInt() ?? 60,
+    paymentMethod:
+        data['paymentMethod'] as String? ?? 'bKash / Bank Transfer',
+    vacateAcceptedByOwner: data['vacateAcceptedByOwner'] as bool? ?? false,
   );
 }
 
@@ -351,6 +447,8 @@ TenantDashboardData tenantDashboardFromAgreementMap({
   );
   final totalMonths =
       ((end.year - start.year) * 12 + end.month - start.month).clamp(1, 120);
+  // Move-in date in the future sets first billing cycle to that move-in month
+  final billingBase = start.isAfter(now) ? start : now;
 
   return TenantDashboardData(
     tenantFullName: tenantFullName,
@@ -359,7 +457,7 @@ TenantDashboardData tenantDashboardFromAgreementMap({
     area: address.split(',').last.trim(),
     monthlyRent: (activeAgreement['monthlyRent'] as num?)?.toDouble() ?? 0,
     serviceCharge: (activeAgreement['serviceCharge'] as num?)?.toDouble() ?? 0,
-    rentDueDate: DateTime(now.year, now.month, 5),
+    rentDueDate: DateTime(billingBase.year, billingBase.month, 5),
     rentPaid: false,
     activeLease: LeaseDetails(
       propertyPhotoUrl: '',
@@ -367,7 +465,9 @@ TenantDashboardData tenantDashboardFromAgreementMap({
       specs: '$totalMonths Months • ${activeAgreement['paymentMethod'] ?? 'bKash'}',
       address: address,
       leaseLengthLabel: '$totalMonths Months',
+      ownerId: activeAgreement['ownerId'] as String? ?? '',
       landlordName: activeAgreement['ownerName'] as String? ?? 'Property Owner',
+      landlordPhone: activeAgreement['ownerPhone'] as String? ?? '',
       landlordPhotoUrl: '',
       landlordRating:
           (activeAgreement['ownerRating'] as num?)?.toDouble() ?? 4.9,
@@ -375,6 +475,8 @@ TenantDashboardData tenantDashboardFromAgreementMap({
       leaseEnd: end,
       securityDeposit:
           (activeAgreement['securityDeposit'] as num?)?.toDouble() ?? 0,
+      vacateAcceptedByOwner:
+          activeAgreement['vacateAcceptedByOwner'] as bool? ?? false,
     ),
     ledger: [
       LedgerEntry(

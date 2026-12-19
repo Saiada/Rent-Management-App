@@ -13,7 +13,7 @@
 | Verification Type | Command / Method | Result | Coverage Summary |
 | :--- | :--- | :---: | :--- |
 | **Static Code Analysis** | `flutter analyze --no-fatal-infos` | **PASSED** | **0 errors, 0 warnings** (52 informational SDK deprecation hints) |
-| **Automated Test Suite** | `flutter test --reporter expanded` | **PASSED (68 / 68)** | 100% pass rate across **10 test files** (Unit, Widget, & E2E) |
+| **Automated Test Suite** | `flutter test --reporter expanded` | **PASSED (66 / 66)** | 100% pass rate across **10 test files** (Unit, Widget, & E2E) |
 | **Android Release APK** | `flutter build apk --release` | **PASSED** | Built `build/app/outputs/flutter-apk/app-release.apk` (89.3 MB) |
 | **Live Multi-Device Sync** | Android APK + Chrome Web on `rentley-sync` | **PASSED** | End-to-end 2-user tenancy, negotiation, payment & rating flows verified |
 
@@ -21,7 +21,7 @@ All automated tests run offline with a single command (`flutter test`) by automa
 
 ---
 
-## 2. Automated Test Suite Breakdown (10 Files — 68 Tests)
+## 2. Automated Test Suite Breakdown (10 Files — 66 Tests)
 
 ### A. Unit & Business-Logic Tests
 1. **`test/phase1_contracts_test.dart`** — Verifies Tenant domain contracts (`TenantDashboardData`, `PropertyListing`, `PropertyDetail`, `TenantHistoryData`, `PaymentSubmissionData`, `TenantProfileData`) and repository state invariants.
@@ -49,4 +49,4 @@ Alongside automated CI tests, Rentley was tested end-to-end across two separate 
 - **Listing to Active Lease Lifecycle:** Owner created a property (`Rent + Deposit + Service Charge`), shared its lease link, Tenant applied with verified NID & counter-offer, Owner inspected applicant Trust Score (`50/100` for new account) and approved (`ownerApproved`), and Tenant confirmed handover—atomically updating `Occupied Units`, showing `● On Your Active Lease` for the resident tenant and `ON CONTRACT` for other browsers.
 - **Bidirectional Payments & Security Rules:** Tenant submitted compressed (`< 700 KB`) rent & deposit proof slips verified live in Owner's modal proof dialog; Owner uploaded **`Deposit Return`** slip confirmed by Tenant; `firestore.rules` (728 lines) blocked unauthorized self-rentals and counterparty tampering.
 
-**Conclusion:** All 68 automated tests pass without skipped or relaxed assertions, static analysis reports 0 errors/warnings, and the release APK runs verified against production Firebase rules.
+**Conclusion:** All 66 automated tests pass without skipped or relaxed assertions, static analysis reports 0 errors/warnings, and the release APK runs verified against production Firebase rules.

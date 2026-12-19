@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,13 +9,14 @@ import 'package:intl/intl.dart';
 import '../../../../core/constants/formatters.dart';
 import '../../../../core/models/payment_submission_models.dart';
 import '../../../../core/routing/app_router.dart';
+import '../../../../core/services/image_compressor.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/app_logo.dart';
 import '../../../../core/widgets/empty_view.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
+import '../../../../core/widgets/payment_proof_dialog.dart';
 import '../providers/payment_submission_providers.dart';
-import '../../../../core/models/auth_models.dart';
 import '../../../auth/providers/auth_providers.dart';
 
 class PaymentSubmissionScreen extends ConsumerStatefulWidget {
@@ -30,8 +33,19 @@ class _PaymentSubmissionScreenState
   late int _modeIndex; // 0 = Digital Proof, 1 = Cash Handover
   final _paidAtController = TextEditingController();
   final _transactionRefController = TextEditingController();
+  final _amountController = TextEditingController();
   final _picker = ImagePicker();
   String? _attachmentName;
+  Uint8List? _attachmentBytes;
+  String _paymentCategory = 'Monthly Rent + Service';
+  String _seededInvoiceId = '';
+
+  static const _categories = [
+    'Monthly Rent + Service',
+    'Security Deposit',
+    'Advance Rent',
+    'Utility / Other',
+  ];
 
   static const _modes = [
     (icon: Icons.account_balance_outlined, label: 'Digital Proof'),
@@ -49,7 +63,27 @@ class _PaymentSubmissionScreenState
   void dispose() {
     _paidAtController.dispose();
     _transactionRefController.dispose();
+    _amountController.dispose();
     super.dispose();
+  }
+
+  void _syncDefaultAmount(RentInvoice invoice) {
+    if (_seededInvoiceId != invoice.id) {
+      _seededInvoiceId = invoice.id;
+      _applyCategoryAmount(_paymentCategory, invoice);
+    }
+  }
+
+  void _applyCategoryAmount(String category, RentInvoice invoice) {
+    final amount = switch (category) {
+      'Security Deposit' => invoice.securityDeposit > 0
+          ? invoice.securityDeposit.round()
+          : (invoice.baseRent * 2).round(),
+      'Advance Rent' => invoice.baseRent.round(),
+      'Utility / Other' => invoice.serviceCharge.round(),
+      _ => invoice.totalPayable.round(),
+    };
+    _amountController.text = '$amount';
   }
 
   void _snack(String message) {
@@ -59,8 +93,19 @@ class _PaymentSubmissionScreenState
 
   Future<void> _pickImage(ImageSource source) async {
     try {
-      final file = await _picker.pickImage(source: source, imageQuality: 80);
-      if (file != null) setState(() => _attachmentName = file.name);
+      final file = await _picker.pickImage(
+        source: source,
+        imageQuality: 55,
+        maxWidth: 1200,
+      );
+      if (file == null) return;
+      final rawBytes = await file.readAsBytes();
+      final bytes = await ImageCompressor.compressToLimit(rawBytes);
+      if (!mounted) return;
+      setState(() {
+        _attachmentName = file.name;
+        _attachmentBytes = bytes;
+      });
     } catch (_) {
       _snack('Could not pick image on this device.');
     }
@@ -75,6 +120,7 @@ class _PaymentSubmissionScreenState
 
     final paidAtText = _paidAtController.text.trim();
     final txnText = _transactionRefController.text.trim();
+    final parsedAmount = int.tryParse(_amountController.text.trim());
 
     final notifier = ref.read(paymentSubmissionProvider.notifier);
     if (_modeIndex == 0) {
@@ -82,12 +128,18 @@ class _PaymentSubmissionScreenState
         paidAtLabel: paidAtText.isEmpty ? '—' : paidAtText,
         transactionRef: txnText.isEmpty ? null : txnText,
         attachmentName: _attachmentName,
+        customAmount: parsedAmount,
+        paymentCategory: _paymentCategory,
+        attachmentBytes: _attachmentBytes,
       );
     } else {
       await notifier.submitCashHandover(
         paidAtLabel: paidAtText.isEmpty ? '—' : paidAtText,
         transactionRef: txnText.isEmpty ? null : txnText,
         attachmentName: _attachmentName,
+        customAmount: parsedAmount,
+        paymentCategory: _paymentCategory,
+        attachmentBytes: _attachmentBytes,
       );
     }
     final error = ref.read(paymentSubmissionProvider).error;
@@ -100,7 +152,10 @@ class _PaymentSubmissionScreenState
           : 'Cash handover logged. The owner has been notified to confirm receipt.');
       _paidAtController.clear();
       _transactionRefController.clear();
-      setState(() => _attachmentName = null);
+      setState(() {
+        _attachmentName = null;
+        _attachmentBytes = null;
+      });
     }
   }
 
@@ -129,6 +184,13 @@ class _PaymentSubmissionScreenState
     final isCash = _modeIndex == 1;
     // UPDATED SECTION (Dark Mode Support & Clean Empty Invoice State)
     final hasInvoice = data.invoice != null && data.invoice!.totalPayable > 0;
+    if (hasInvoice) {
+      _syncDefaultAmount(data.invoice!);
+    }
+    final depositReturns =
+        data.records.where((r) => r.isDepositReturn).toList();
+    final rentRecords =
+        data.records.where((r) => !r.isDepositReturn).toList();
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -204,8 +266,43 @@ class _PaymentSubmissionScreenState
                 label: const Text('Browse Available Properties'),
               ),
             ],
+            if (depositReturns.isNotEmpty) ...[
+              _DepositReturnsSection(
+                records: depositReturns,
+                landlordName: data.invoice?.landlordName ?? 'Property Owner',
+                isProcessing: state.isLoading,
+                onConfirm: (id) async {
+                  await ref
+                      .read(paymentSubmissionProvider.notifier)
+                      .confirmDepositReturn(id);
+                  if (!context.mounted) return;
+                  _snack('Deposit return confirmed.');
+                },
+                onReject: (record) async {
+                  final reason = await _askDisputeReason(context);
+                  if (reason == null || !context.mounted) return;
+                  await ref
+                      .read(paymentSubmissionProvider.notifier)
+                      .rejectDepositReturn(record.id, reason);
+                  if (!context.mounted) return;
+                  _snack('Deposit return disputed & owner notified.');
+                },
+              ),
+              const SizedBox(height: 20),
+            ],
             if (!hasInvoice) ...[
-              const SizedBox(height: 24),
+              if (rentRecords.isNotEmpty) ...[
+                _RecordsSection(
+                  records: rentRecords,
+                  landlordName: data.invoice?.landlordName ?? 'Property Owner',
+                  isProcessing: state.isLoading,
+                  onSimulateOwner: ref
+                      .read(paymentSubmissionProvider.notifier)
+                      .simulateOwnerDecision,
+                ),
+                const SizedBox(height: 24),
+              ] else
+                const SizedBox(height: 24),
             ] else ...[
             const SizedBox(height: 20),
             if (data.invoice != null) ...[
@@ -217,19 +314,32 @@ class _PaymentSubmissionScreenState
               const SizedBox(height: 12),
               _SubmissionCard(
                 isCash: isCash,
+                categories: _categories,
+                selectedCategory: _paymentCategory,
+                onCategorySelected: (cat) {
+                  setState(() {
+                    _paymentCategory = cat;
+                    _applyCategoryAmount(cat, data.invoice!);
+                  });
+                },
+                amountController: _amountController,
                 attachmentName: _attachmentName,
+                attachmentBytes: _attachmentBytes,
                 paidAtController: _paidAtController,
                 transactionRefController: _transactionRefController,
                 isSubmitting: state.isLoading,
                 onPickImage: _pickImage,
-                onRemoveAttachment: () =>
-                    setState(() => _attachmentName = null),
+                onRemoveAttachment: () => setState(() {
+                  _attachmentName = null;
+                  _attachmentBytes = null;
+                }),
                 onSubmit: _submit,
               ),
               const SizedBox(height: 20),
             ],
               _RecordsSection(
-                records: data.records,
+                records: rentRecords,
+                landlordName: data.invoice?.landlordName ?? 'Property Owner',
                 isProcessing: state.isLoading,
                 onSimulateOwner: ref
                     .read(paymentSubmissionProvider.notifier)
@@ -485,7 +595,12 @@ class _ModeSelector extends StatelessWidget {
 
 class _SubmissionCard extends StatelessWidget {
   final bool isCash;
+  final List<String> categories;
+  final String selectedCategory;
+  final ValueChanged<String> onCategorySelected;
+  final TextEditingController amountController;
   final String? attachmentName;
+  final Uint8List? attachmentBytes;
   final TextEditingController paidAtController;
   final TextEditingController transactionRefController;
   final bool isSubmitting;
@@ -495,7 +610,12 @@ class _SubmissionCard extends StatelessWidget {
 
   const _SubmissionCard({
     required this.isCash,
+    required this.categories,
+    required this.selectedCategory,
+    required this.onCategorySelected,
+    required this.amountController,
     required this.attachmentName,
+    this.attachmentBytes,
     required this.paidAtController,
     required this.transactionRefController,
     required this.isSubmitting,
@@ -560,6 +680,44 @@ class _SubmissionCard extends StatelessWidget {
             style: const TextStyle(color: AppColors.mutedText, fontSize: 13),
           ),
           const SizedBox(height: 14),
+          const Text('Payment Purpose',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.navy,
+                  fontSize: 14)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final cat in categories)
+                ChoiceChip(
+                  label: Text(cat),
+                  selected: selectedCategory == cat,
+                  onSelected: (_) => onCategorySelected(cat),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text('Amount Paid (BDT)',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.navy,
+                  fontSize: 14)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: amountController,
+            keyboardType: TextInputType.number,
+            decoration: _fieldDecoration(
+              hint: 'e.g. 16000',
+              icon: Icons.payments_outlined,
+            ),
+          ),
+          const SizedBox(height: 14),
           const Text('Payment Slip / Photo (Required)',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -617,14 +775,22 @@ class _SubmissionCard extends StatelessWidget {
               child: Row(
                 children: [
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
                       color: AppColors.navy,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.image_outlined,
-                        color: Colors.white, size: 18),
+                    child: attachmentBytes != null && attachmentBytes!.isNotEmpty
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.memory(
+                              attachmentBytes!,
+                              fit: BoxFit.cover,
+                            ),
+                          )
+                        : const Icon(Icons.image_outlined,
+                            color: Colors.white, size: 18),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -640,13 +806,17 @@ class _SubmissionCard extends StatelessWidget {
                               color: AppColors.navy,
                               fontSize: 13),
                         ),
-                        const Text('Attached (Required)',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                color: AppColors.lightBlue,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600)),
+                        Text(
+                          attachmentBytes != null && attachmentBytes!.isNotEmpty
+                              ? 'Ready (${(attachmentBytes!.length / 1024).toStringAsFixed(0)} KB)'
+                              : 'Attached (Required)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: AppColors.lightBlue,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600),
+                        ),
                       ],
                     ),
                   ),
@@ -784,14 +954,219 @@ class _SubmissionCard extends StatelessWidget {
   }
 }
 
+Future<String?> _askDisputeReason(BuildContext context) async {
+  final ctrl = TextEditingController();
+  final res = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Dispute Deposit Return?'),
+      content: TextField(
+        controller: ctrl,
+        maxLines: 3,
+        decoration: const InputDecoration(
+          hintText: 'Explain why this return slip is incorrect...',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.redAccent),
+          onPressed: () {
+            final t = ctrl.text.trim();
+            if (t.isEmpty) return;
+            Navigator.pop(ctx, t);
+          },
+          child: const Text('Submit Dispute'),
+        ),
+      ],
+    ),
+  );
+  ctrl.dispose();
+  return res;
+}
+
+class _DepositReturnsSection extends StatelessWidget {
+  final List<PaymentRecord> records;
+  final String landlordName;
+  final bool isProcessing;
+  final Future<void> Function(String paymentId) onConfirm;
+  final Future<void> Function(PaymentRecord record) onReject;
+
+  const _DepositReturnsSection({
+    required this.records,
+    required this.landlordName,
+    required this.isProcessing,
+    required this.onConfirm,
+    required this.onReject,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Deposit Return Receipts from Owner',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: AppColors.navy,
+          ),
+        ),
+        const SizedBox(height: 10),
+        for (final r in records)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            r.propertyTitle.isNotEmpty
+                                ? r.propertyTitle
+                                : 'Security Deposit Refund',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          r.amountLabel,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: AppColors.greenAccent,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${r.method.isEmpty ? 'Refund' : r.method}${r.reference.isNotEmpty ? ' • Ref: ${r.reference}' : ''} • ${r.submittedAtLabel}',
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: (r.isRejected
+                                ? AppColors.redAccent
+                                : r.status == PaymentRecordStatus.pendingApproval
+                                    ? Colors.orange
+                                    : AppColors.greenAccent)
+                            .withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        r.isRejected
+                            ? 'DISPUTED'
+                            : r.status == PaymentRecordStatus.pendingApproval
+                                ? 'AWAITING YOUR CONFIRMATION'
+                                : 'CONFIRMED RECEIVED',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: r.isRejected
+                              ? AppColors.redAccent
+                              : r.status == PaymentRecordStatus.pendingApproval
+                                  ? Colors.orange.shade800
+                                  : AppColors.greenAccent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => PaymentProofDialog.show(
+                        context,
+                        title: 'Deposit Return Slip',
+                        proofBlobId: r.proofBlobId,
+                        proofDescription: r.proofDescription.isNotEmpty
+                            ? r.proofDescription
+                            : 'Security deposit return slip',
+                        reference: r.reference,
+                        method: r.method,
+                        propertyLabel: r.propertyTitle,
+                        counterpartyLabel: 'Owner',
+                        counterpartyValue: landlordName,
+                        typeOrMonth: r.rentMonth.isNotEmpty
+                            ? r.rentMonth
+                            : 'Security Deposit Return',
+                        amount: int.tryParse(
+                                r.amountLabel.replaceAll(RegExp(r'[^0-9]'), '')) ??
+                            0,
+                        submittedAt: r.submittedAtLabel,
+                      ),
+                      icon: const Icon(Icons.image_outlined, size: 18),
+                      label: const Text('View Uploaded Slip'),
+                    ),
+                    if (!r.isRejected &&
+                        r.status == PaymentRecordStatus.pendingApproval) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.redAccent,
+                                side: const BorderSide(
+                                    color: AppColors.redAccent),
+                              ),
+                              onPressed: isProcessing ? null : () => onReject(r),
+                              child: const Text('Dispute'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.greenAccent,
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed:
+                                  isProcessing ? null : () => onConfirm(r.id),
+                              child: const Text('Confirm Receipt'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _RecordsSection extends StatelessWidget {
   final List<PaymentRecord> records;
+  final String landlordName;
   final bool isProcessing;
   final VoidCallback onSimulateOwner;
-  const _RecordsSection(
-      {required this.records,
-      required this.isProcessing,
-      required this.onSimulateOwner});
+  const _RecordsSection({
+    required this.records,
+    required this.landlordName,
+    required this.isProcessing,
+    required this.onSimulateOwner,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -820,76 +1195,107 @@ class _RecordsSection extends StatelessWidget {
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.lightBlue.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        record.mode == SubmissionMode.digitalProof
-                            ? Icons.receipt_long_outlined
-                            : Icons.payments_outlined,
-                        color: AppColors.navy,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            record.amountLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.navy,
-                                fontSize: 14),
+                    Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: AppColors.lightBlue.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          Text(
-                            '${record.mode == SubmissionMode.digitalProof ? 'Digital Proof' : 'Cash Handover'} • ${record.submittedAtLabel}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: AppColors.mutedText, fontSize: 12),
+                          child: Icon(
+                            record.mode == SubmissionMode.digitalProof
+                                ? Icons.receipt_long_outlined
+                                : Icons.payments_outlined,
+                            color: AppColors.navy,
+                            size: 20,
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                record.amountLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.navy,
+                                    fontSize: 14),
+                              ),
+                              Text(
+                                '${record.mode == SubmissionMode.digitalProof ? 'Digital Proof' : 'Cash Handover'} • ${record.submittedAtLabel}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: AppColors.mutedText, fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _statusChip(record.status, isRejected: record.isRejected),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    _statusChip(record.status),
+                    if (record.proofBlobId.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () => PaymentProofDialog.show(
+                            context,
+                            title: 'Submitted Payment Slip',
+                            proofBlobId: record.proofBlobId,
+                            proofDescription: record.proofDescription.isNotEmpty
+                                ? record.proofDescription
+                                : 'Submitted payment proof',
+                            reference: record.reference,
+                            method: record.method.isNotEmpty
+                                ? record.method
+                                : record.mode.name,
+                            propertyLabel: record.propertyTitle,
+                            counterpartyLabel: 'Owner',
+                            counterpartyValue: landlordName,
+                            typeOrMonth: record.rentMonth,
+                            amount: int.tryParse(record.amountLabel
+                                    .replaceAll(RegExp(r'[^0-9]'), '')) ??
+                                0,
+                            submittedAt: record.submittedAtLabel,
+                          ),
+                          icon: const Icon(Icons.image_outlined, size: 16),
+                          label: const Text('View Uploaded Slip',
+                              style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
-        if (records.any((r) =>
-            r.status == PaymentRecordStatus.pendingApproval)) ...[
-          const SizedBox(height: 4),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: isProcessing ? null : onSimulateOwner,
-              icon: const Icon(Icons.touch_app_outlined, size: 16),
-              label: const Text('Demo: owner approves',
-                  style: TextStyle(fontSize: 12)),
-            ),
-          ),
-        ],
       ],
     );
   }
 
-  Widget _statusChip(PaymentRecordStatus status) {
-    final (label, color) = switch (status) {
-      PaymentRecordStatus.pendingApproval => ('PENDING', AppColors.lightBlue),
-      PaymentRecordStatus.approved => ('APPROVED', AppColors.greenAccent),
-      PaymentRecordStatus.cashConfirmed => ('CASH CONFIRMED', AppColors.greenAccent),
-    };
+  Widget _statusChip(PaymentRecordStatus status, {bool isRejected = false}) {
+    final (label, color) = isRejected
+        ? ('REJECTED', AppColors.redAccent)
+        : switch (status) {
+            PaymentRecordStatus.pendingApproval => (
+                'PENDING',
+                AppColors.lightBlue
+              ),
+            PaymentRecordStatus.approved => ('APPROVED', AppColors.greenAccent),
+            PaymentRecordStatus.cashConfirmed => (
+                'CASH CONFIRMED',
+                AppColors.greenAccent
+              ),
+          };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(

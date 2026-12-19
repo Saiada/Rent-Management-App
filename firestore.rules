@@ -17,6 +17,9 @@ rules_version = '2';
 //   - ratingCount: int (optional, >= 0)
 //   - profileSetupComplete: bool (optional)
 //   - nid: map | null (optional; if verified nidNumber is non-empty, nid.nidNumber is immutable)
+//   - hasActiveLease: bool (optional)
+//   - activeLeaseTitle: string | null (optional, <= 200 chars)
+//   - vacateNoticeSubmitted: bool (optional)
 //   - createdAt: timestamp (optional, immutable on update)
 //   - updatedAt: timestamp (optional)
 //
@@ -47,8 +50,9 @@ rules_version = '2';
 // Document ID: {appId}
 // Fields:
 //   - id, propertyId, ownerId, tenantId: string (required; ownerId != tenantId; ownerId/tenantId immutable)
+//   - ownerPhone: string (optional, <= 30 chars)
 //   - monthlyRent: int (required, > 0)
-//   - status: string (required, 'pending' | 'negotiating' | 'counterOffer' | 'cancelled' | 'approved' | 'rejected')
+//   - status: string (required, 'pending' | 'negotiating' | 'counterOffer' | 'ownerApproved' | 'cancelled' | 'approved' | 'completed' | 'rejected')
 //   - messages: list<map> (optional, <= 100 items)
 //   - createdAt: timestamp (optional, immutable), updatedAt: timestamp (optional)
 //
@@ -56,10 +60,11 @@ rules_version = '2';
 // Document ID: {agreementId}
 // Fields:
 //   - id, propertyId, ownerId, tenantId: string (required; ownerId != tenantId; ownerId/tenantId immutable)
+//   - ownerPhone: string (optional, <= 30 chars)
 //   - monthlyRent: int (required, > 0), securityDeposit, serviceCharge: int (optional, >= 0)
 //   - startDateMillis, endDateMillis: int (optional, > 0)
 //   - noticeDays: int (optional, 0..365)
-//   - vacateNoticeSubmitted, depositReturned: bool (optional)
+//   - vacateNoticeSubmitted, vacateAcceptedByOwner, depositReturned: bool (optional)
 //   - status: string (required, 'active' | 'completed' | 'terminated' | 'vacated')
 //   - createdAt: timestamp (optional, immutable), updatedAt: timestamp (optional)
 //
@@ -68,7 +73,9 @@ rules_version = '2';
 // Fields:
 //   - id, agreementId, propertyId, ownerId, tenantId: string (required; ownerId != tenantId)
 //   - amount: int (required, > 0)
-//   - status: string (required; 'pending' on create, 'confirmed' | 'rejected' on owner update)
+//   - rentMonth: string (optional, <= 100 chars)
+//   - direction: string (optional, 'tenantToOwner' | 'ownerToTenant'; defaults to 'tenantToOwner')
+//   - status: string (required; 'pending' on create, 'confirmed' | 'rejected' on counterparty update)
 //   - rejectionReason: string | null (optional, <= 500 chars)
 //   - verifiedAt: timestamp | null (optional)
 //   - createdAt: timestamp (optional, immutable), updatedAt: timestamp (optional)
@@ -106,7 +113,9 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ===============================================================
-    // Helper Functions
+    // Core Auth Helper Functions
+    // (Per-field checks are inlined in domain validators to stay well
+    //  under Firestore Rules' runtime function-call evaluation limits.)
     // ===============================================================
 
     function isAuthenticated() {
@@ -114,83 +123,22 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
-    }
-
-    function hasRequiredFields(data, fields) {
-      return data.keys().hasAll(fields);
-    }
-
-    function hasOnlyAllowedFields(data, fields) {
-      return data.keys().hasOnly(fields);
-    }
-
-    function isValidOptStr(data, field, minLen, maxLen) {
-      return !(field in data) ||
-        (data[field] is string &&
-         data[field].size() >= minLen &&
-         data[field].size() <= maxLen);
-    }
-
-    function isValidNullableStr(data, field, maxLen) {
-      return !(field in data) ||
-        data[field] == null ||
-        (data[field] is string && data[field].size() <= maxLen);
-    }
-
-    function isValidOptInt(data, field, minVal, maxVal) {
-      return !(field in data) ||
-        (data[field] is int &&
-         data[field] >= minVal &&
-         data[field] <= maxVal);
-    }
-
-    function isValidOptBool(data, field) {
-      return !(field in data) || data[field] is bool;
-    }
-
-    function isValidOptTimestamp(data, field) {
-      return !(field in data) || data[field] is timestamp;
-    }
-
-    function isImmutableCreatedAt() {
-      return !('createdAt' in resource.data) ||
-        request.resource.data.createdAt == resource.data.createdAt;
-    }
-
-    function isImmutableId() {
-      return !('id' in resource.data) ||
-        request.resource.data.id == resource.data.id;
+      return request.auth != null && request.auth.uid == userId;
     }
 
     // ===============================================================
     // Domain Validators
     // ===============================================================
 
-    function isValidNidMap(nid) {
-      return nid == null || (
-        nid is map &&
-        nid.keys().hasOnly([
-          'nidNumber', 'fullName', 'fatherName', 'dateOfBirthMillis',
-          'frontImagePath', 'backImagePath', 'address'
-        ]) &&
-        isValidOptStr(nid, 'nidNumber', 0, 32) &&
-        isValidOptStr(nid, 'fullName', 0, 120) &&
-        isValidOptStr(nid, 'fatherName', 0, 120) &&
-        (!('dateOfBirthMillis' in nid) || nid.dateOfBirthMillis == null || nid.dateOfBirthMillis is int) &&
-        isValidOptStr(nid, 'frontImagePath', 0, 500) &&
-        isValidOptStr(nid, 'backImagePath', 0, 500) &&
-        isValidOptStr(nid, 'address', 0, 300)
-      );
-    }
-
     function isNidNumberImmutable() {
       return !(
+        'nid' in resource.data &&
         resource.data.nid is map &&
         'nidNumber' in resource.data.nid &&
         resource.data.nid.nidNumber is string &&
         resource.data.nid.nidNumber.size() > 0
       ) || (
+        'nid' in request.resource.data &&
         request.resource.data.nid is map &&
         'nidNumber' in request.resource.data.nid &&
         request.resource.data.nid.nidNumber == resource.data.nid.nidNumber
@@ -198,10 +146,11 @@ service cloud.firestore {
     }
 
     function isValidUser(data, uid) {
-      return hasRequiredFields(data, ['id', 'fullName', 'email', 'accountType']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['id', 'fullName', 'email', 'accountType']) &&
+        data.keys().hasOnly([
           'id', 'fullName', 'email', 'accountType', 'roles', 'phone',
           'avgRating', 'ratingCount', 'profileSetupComplete', 'nid',
+          'hasActiveLease', 'activeLeaseTitle', 'vacateNoticeSubmitted',
           'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == uid &&
@@ -214,13 +163,29 @@ service cloud.firestore {
           data.roles.size() <= 2 &&
           data.roles.hasOnly(['tenant', 'propertyOwner'])
         )) &&
-        isValidNullableStr(data, 'phone', 30) &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
         (!('avgRating' in data) || (data.avgRating is number && data.avgRating >= 0 && data.avgRating <= 5)) &&
-        isValidOptInt(data, 'ratingCount', 0, 1000000) &&
-        isValidOptBool(data, 'profileSetupComplete') &&
-        (!('nid' in data) || isValidNidMap(data.nid)) &&
-        isValidOptTimestamp(data, 'createdAt') &&
-        isValidOptTimestamp(data, 'updatedAt');
+        data.get('ratingCount', 0) is int && data.get('ratingCount', 0) >= 0 && data.get('ratingCount', 0) <= 1000000 &&
+        data.get('profileSetupComplete', false) is bool &&
+        (!('nid' in data) || data.nid == null || (
+          data.nid is map &&
+          data.nid.keys().hasOnly([
+            'nidNumber', 'fullName', 'fatherName', 'dateOfBirthMillis',
+            'frontImagePath', 'backImagePath', 'address'
+          ]) &&
+          data.nid.get('nidNumber', '') is string && data.nid.get('nidNumber', '').size() <= 32 &&
+          data.nid.get('fullName', '') is string && data.nid.get('fullName', '').size() <= 120 &&
+          data.nid.get('fatherName', '') is string && data.nid.get('fatherName', '').size() <= 120 &&
+          (!('dateOfBirthMillis' in data.nid) || data.nid.dateOfBirthMillis == null || data.nid.dateOfBirthMillis is int) &&
+          data.nid.get('frontImagePath', '') is string && data.nid.get('frontImagePath', '').size() <= 500 &&
+          data.nid.get('backImagePath', '') is string && data.nid.get('backImagePath', '').size() <= 500 &&
+          data.nid.get('address', '') is string && data.nid.get('address', '').size() <= 300
+        )) &&
+        data.get('hasActiveLease', false) is bool &&
+        (!('activeLeaseTitle' in data) || data.activeLeaseTitle == null || (data.activeLeaseTitle is string && data.activeLeaseTitle.size() <= 200)) &&
+        data.get('vacateNoticeSubmitted', false) is bool &&
+        data.get('createdAt', request.time) is timestamp &&
+        data.get('updatedAt', request.time) is timestamp;
     }
 
     function isValidLeaseTemplateMap(tpl) {
@@ -229,25 +194,29 @@ service cloud.firestore {
           'id', 'propertyId', 'propertyTitle', 'propertyAddress',
           'monthlyRent', 'securityDeposit', 'serviceCharge',
           'leaseDurationMonths', 'noticeDays', 'paymentMethod',
+          'paymentWindow', 'tenantPreference', 'houseRules',
           'tenantPaysUtilities', 'renewalByMutualAgreement'
         ]) &&
-        isValidOptStr(tpl, 'id', 0, 128) &&
-        isValidOptStr(tpl, 'propertyId', 0, 128) &&
-        isValidOptStr(tpl, 'propertyTitle', 0, 200) &&
-        isValidOptStr(tpl, 'propertyAddress', 0, 300) &&
-        isValidOptInt(tpl, 'monthlyRent', 0, 10000000) &&
-        isValidOptInt(tpl, 'securityDeposit', 0, 100000000) &&
-        isValidOptInt(tpl, 'serviceCharge', 0, 1000000) &&
-        isValidOptInt(tpl, 'leaseDurationMonths', 1, 120) &&
-        isValidOptInt(tpl, 'noticeDays', 0, 365) &&
-        isValidOptStr(tpl, 'paymentMethod', 0, 100) &&
-        isValidOptBool(tpl, 'tenantPaysUtilities') &&
-        isValidOptBool(tpl, 'renewalByMutualAgreement');
+        tpl.get('id', '') is string && tpl.get('id', '').size() <= 128 &&
+        tpl.get('propertyId', '') is string && tpl.get('propertyId', '').size() <= 128 &&
+        tpl.get('propertyTitle', '') is string && tpl.get('propertyTitle', '').size() <= 200 &&
+        tpl.get('propertyAddress', '') is string && tpl.get('propertyAddress', '').size() <= 300 &&
+        tpl.get('monthlyRent', 0) is int && tpl.get('monthlyRent', 0) >= 0 && tpl.get('monthlyRent', 0) <= 10000000 &&
+        tpl.get('securityDeposit', 0) is int && tpl.get('securityDeposit', 0) >= 0 && tpl.get('securityDeposit', 0) <= 100000000 &&
+        tpl.get('serviceCharge', 0) is int && tpl.get('serviceCharge', 0) >= 0 && tpl.get('serviceCharge', 0) <= 1000000 &&
+        tpl.get('leaseDurationMonths', 1) is int && tpl.get('leaseDurationMonths', 1) >= 1 && tpl.get('leaseDurationMonths', 1) <= 120 &&
+        tpl.get('noticeDays', 0) is int && tpl.get('noticeDays', 0) >= 0 && tpl.get('noticeDays', 0) <= 365 &&
+        tpl.get('paymentMethod', '') is string && tpl.get('paymentMethod', '').size() <= 100 &&
+        tpl.get('paymentWindow', '') is string && tpl.get('paymentWindow', '').size() <= 60 &&
+        tpl.get('tenantPreference', '') is string && tpl.get('tenantPreference', '').size() <= 60 &&
+        tpl.get('houseRules', '') is string && tpl.get('houseRules', '').size() <= 1000 &&
+        tpl.get('tenantPaysUtilities', true) is bool &&
+        tpl.get('renewalByMutualAgreement', true) is bool;
     }
 
     function isValidProperty(data) {
-      return hasRequiredFields(data, ['id', 'ownerId', 'title', 'address', 'monthlyRent', 'occupied']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'address', 'monthlyRent', 'occupied']) &&
+        data.keys().hasOnly([
           'id', 'ownerId', 'ownerName', 'ownerEmail', 'ownerPhone',
           'ownerRating', 'ownerRatingCount', 'title', 'unitLabel',
           'address', 'area', 'bedrooms', 'bathrooms', 'balconies', 'sqft',
@@ -258,36 +227,36 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
         data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
-        isValidOptStr(data, 'ownerName', 0, 120) &&
-        isValidOptStr(data, 'ownerEmail', 0, 200) &&
-        isValidOptStr(data, 'ownerPhone', 0, 30) &&
+        data.get('ownerName', '') is string && data.get('ownerName', '').size() <= 120 &&
+        data.get('ownerEmail', '') is string && data.get('ownerEmail', '').size() <= 200 &&
+        data.get('ownerPhone', '') is string && data.get('ownerPhone', '').size() <= 30 &&
         (!('ownerRating' in data) || (data.ownerRating is number && data.ownerRating >= 0 && data.ownerRating <= 5)) &&
-        isValidOptInt(data, 'ownerRatingCount', 0, 1000000) &&
+        data.get('ownerRatingCount', 0) is int && data.get('ownerRatingCount', 0) >= 0 && data.get('ownerRatingCount', 0) <= 1000000 &&
         data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
-        isValidOptStr(data, 'unitLabel', 0, 60) &&
+        data.get('unitLabel', '') is string && data.get('unitLabel', '').size() <= 60 &&
         data.address is string && data.address.size() <= 300 &&
-        isValidOptStr(data, 'area', 0, 100) &&
-        isValidOptInt(data, 'bedrooms', 0, 50) &&
-        isValidOptInt(data, 'bathrooms', 0, 50) &&
-        isValidOptInt(data, 'balconies', 0, 50) &&
-        isValidOptInt(data, 'sqft', 1, 100000) &&
+        data.get('area', '') is string && data.get('area', '').size() <= 100 &&
+        data.get('bedrooms', 0) is int && data.get('bedrooms', 0) >= 0 && data.get('bedrooms', 0) <= 50 &&
+        data.get('bathrooms', 0) is int && data.get('bathrooms', 0) >= 0 && data.get('bathrooms', 0) <= 50 &&
+        data.get('balconies', 0) is int && data.get('balconies', 0) >= 0 && data.get('balconies', 0) <= 50 &&
+        data.get('sqft', 1) is int && data.get('sqft', 1) >= 1 && data.get('sqft', 1) <= 100000 &&
         data.monthlyRent is int && data.monthlyRent > 0 && data.monthlyRent <= 10000000 &&
-        isValidOptInt(data, 'securityDeposit', 0, 100000000) &&
-        isValidOptInt(data, 'serviceCharge', 0, 1000000) &&
+        data.get('securityDeposit', 0) is int && data.get('securityDeposit', 0) >= 0 && data.get('securityDeposit', 0) <= 100000000 &&
+        data.get('serviceCharge', 0) is int && data.get('serviceCharge', 0) >= 0 && data.get('serviceCharge', 0) <= 1000000 &&
         (!('amenities' in data) || (data.amenities is list && data.amenities.size() <= 30)) &&
-        isValidOptStr(data, 'minLeaseDuration', 0, 60) &&
-        isValidOptStr(data, 'noticePeriod', 0, 60) &&
-        isValidOptStr(data, 'tenantPreference', 0, 60) &&
-        isValidOptStr(data, 'houseRules', 0, 1000) &&
+        data.get('minLeaseDuration', '') is string && data.get('minLeaseDuration', '').size() <= 60 &&
+        data.get('noticePeriod', '') is string && data.get('noticePeriod', '').size() <= 60 &&
+        data.get('tenantPreference', '') is string && data.get('tenantPreference', '').size() <= 60 &&
+        data.get('houseRules', '') is string && data.get('houseRules', '').size() <= 1000 &&
         data.occupied is bool &&
         (!('status' in data) || data.status in ['vacant', 'occupied']) &&
-        isValidNullableStr(data, 'tenantName', 120) &&
+        (!('tenantName' in data) || data.tenantName == null || (data.tenantName is string && data.tenantName.size() <= 120)) &&
         (!('tenantRating' in data) || data.tenantRating == null || (data.tenantRating is number && data.tenantRating >= 0 && data.tenantRating <= 5)) &&
-        isValidOptStr(data, 'statusNote', 0, 120) &&
-        isValidOptStr(data, 'leaseLinkToken', 0, 128) &&
+        data.get('statusNote', '') is string && data.get('statusNote', '').size() <= 120 &&
+        data.get('leaseLinkToken', '') is string && data.get('leaseLinkToken', '').size() <= 128 &&
         (!('leaseTemplate' in data) || isValidLeaseTemplateMap(data.leaseTemplate)) &&
-        isValidOptTimestamp(data, 'createdAt') &&
-        isValidOptTimestamp(data, 'updatedAt');
+        data.get('createdAt', request.time) is timestamp &&
+        data.get('updatedAt', request.time) is timestamp;
     }
 
     function isValidNegotiationMessage(msg) {
@@ -299,14 +268,14 @@ service cloud.firestore {
         msg.senderName is string && msg.senderName.size() <= 120 &&
         msg.message is string && msg.message.size() <= 1000 &&
         (!('proposedRent' in msg) || msg.proposedRent == null || (msg.proposedRent is int && msg.proposedRent >= 0 && msg.proposedRent <= 10000000)) &&
-        isValidOptStr(msg, 'timestampLabel', 0, 80);
+        msg.get('timestampLabel', '') is string && msg.get('timestampLabel', '').size() <= 80;
     }
 
     function isValidApplication(data) {
-      return hasRequiredFields(data, ['id', 'propertyId', 'ownerId', 'tenantId', 'monthlyRent', 'status']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['id', 'propertyId', 'ownerId', 'tenantId', 'monthlyRent', 'status']) &&
+        data.keys().hasOnly([
           'id', 'propertyId', 'propertyTitle', 'fullPropertyTitle', 'unitLabel',
-          'address', 'ownerId', 'ownerName', 'tenantId', 'tenantName',
+          'address', 'ownerId', 'ownerName', 'ownerPhone', 'tenantId', 'tenantName',
           'tenantOccupation', 'tenantPhone', 'tenantEmail', 'nidNumber',
           'nidReviewed', 'tenantRating', 'monthlyRent', 'proposedRent',
           'securityDeposit', 'serviceCharge', 'paymentMethod', 'noticeDays',
@@ -320,118 +289,122 @@ service cloud.firestore {
         data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
         data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
         data.ownerId != data.tenantId &&
-        isValidOptStr(data, 'propertyTitle', 0, 200) &&
-        isValidOptStr(data, 'fullPropertyTitle', 0, 250) &&
-        isValidOptStr(data, 'unitLabel', 0, 60) &&
-        isValidOptStr(data, 'address', 0, 300) &&
-        isValidOptStr(data, 'ownerName', 0, 120) &&
-        isValidOptStr(data, 'tenantName', 0, 120) &&
-        isValidOptStr(data, 'tenantOccupation', 0, 100) &&
-        isValidOptStr(data, 'tenantPhone', 0, 30) &&
-        isValidOptStr(data, 'tenantEmail', 0, 200) &&
-        isValidOptStr(data, 'nidNumber', 0, 32) &&
-        isValidOptBool(data, 'nidReviewed') &&
+        data.get('propertyTitle', '') is string && data.get('propertyTitle', '').size() <= 200 &&
+        data.get('fullPropertyTitle', '') is string && data.get('fullPropertyTitle', '').size() <= 250 &&
+        data.get('unitLabel', '') is string && data.get('unitLabel', '').size() <= 60 &&
+        data.get('address', '') is string && data.get('address', '').size() <= 300 &&
+        data.get('ownerName', '') is string && data.get('ownerName', '').size() <= 120 &&
+        data.get('ownerPhone', '') is string && data.get('ownerPhone', '').size() <= 30 &&
+        data.get('tenantName', '') is string && data.get('tenantName', '').size() <= 120 &&
+        data.get('tenantOccupation', '') is string && data.get('tenantOccupation', '').size() <= 100 &&
+        data.get('tenantPhone', '') is string && data.get('tenantPhone', '').size() <= 30 &&
+        data.get('tenantEmail', '') is string && data.get('tenantEmail', '').size() <= 200 &&
+        data.get('nidNumber', '') is string && data.get('nidNumber', '').size() <= 32 &&
+        data.get('nidReviewed', false) is bool &&
         (!('tenantRating' in data) || (data.tenantRating is number && data.tenantRating >= 0 && data.tenantRating <= 5)) &&
         data.monthlyRent is int && data.monthlyRent > 0 && data.monthlyRent <= 10000000 &&
         (!('proposedRent' in data) || data.proposedRent == null || (data.proposedRent is int && data.proposedRent >= 0 && data.proposedRent <= 10000000)) &&
-        isValidOptInt(data, 'securityDeposit', 0, 100000000) &&
-        isValidOptInt(data, 'serviceCharge', 0, 1000000) &&
-        isValidOptStr(data, 'paymentMethod', 0, 100) &&
-        isValidOptInt(data, 'noticeDays', 0, 365) &&
-        isValidNullableStr(data, 'negotiationNote', 1000) &&
-        isValidOptStr(data, 'submittedAtLabel', 0, 80) &&
-        data.status in ['pending', 'negotiating', 'counterOffer', 'cancelled', 'approved', 'rejected'] &&
-        isValidOptStr(data, 'requestedMoveInMonth', 0, 60) &&
+        data.get('securityDeposit', 0) is int && data.get('securityDeposit', 0) >= 0 && data.get('securityDeposit', 0) <= 100000000 &&
+        data.get('serviceCharge', 0) is int && data.get('serviceCharge', 0) >= 0 && data.get('serviceCharge', 0) <= 1000000 &&
+        data.get('paymentMethod', '') is string && data.get('paymentMethod', '').size() <= 100 &&
+        data.get('noticeDays', 0) is int && data.get('noticeDays', 0) >= 0 && data.get('noticeDays', 0) <= 365 &&
+        (!('negotiationNote' in data) || data.negotiationNote == null || (data.negotiationNote is string && data.negotiationNote.size() <= 1000)) &&
+        data.get('submittedAtLabel', '') is string && data.get('submittedAtLabel', '').size() <= 80 &&
+        data.status in ['pending', 'negotiating', 'counterOffer', 'ownerApproved', 'cancelled', 'approved', 'completed', 'rejected'] &&
+        data.get('requestedMoveInMonth', '') is string && data.get('requestedMoveInMonth', '').size() <= 60 &&
         (!('counterOfferRent' in data) || data.counterOfferRent == null || (data.counterOfferRent is int && data.counterOfferRent >= 0 && data.counterOfferRent <= 10000000)) &&
-        isValidNullableStr(data, 'counterOfferNote', 1000) &&
-        isValidOptBool(data, 'hasCurrentActiveLease') &&
-        isValidNullableStr(data, 'currentLeaseEndLabel', 80) &&
-        isValidOptBool(data, 'vacateNoticeSubmitted') &&
-        isValidOptBool(data, 'sharePhoneBeforeApproval') &&
+        (!('counterOfferNote' in data) || data.counterOfferNote == null || (data.counterOfferNote is string && data.counterOfferNote.size() <= 1000)) &&
+        data.get('hasCurrentActiveLease', false) is bool &&
+        (!('currentLeaseEndLabel' in data) || data.currentLeaseEndLabel == null || (data.currentLeaseEndLabel is string && data.currentLeaseEndLabel.size() <= 80)) &&
+        data.get('vacateNoticeSubmitted', false) is bool &&
+        data.get('sharePhoneBeforeApproval', false) is bool &&
         (!('messages' in data) || (
           data.messages is list &&
           data.messages.size() <= 100 &&
           (data.messages.size() == 0 || isValidNegotiationMessage(data.messages[data.messages.size() - 1]))
         )) &&
-        isValidOptTimestamp(data, 'createdAt') &&
-        isValidOptTimestamp(data, 'updatedAt');
+        data.get('createdAt', request.time) is timestamp &&
+        data.get('updatedAt', request.time) is timestamp;
     }
 
     function isValidAgreement(data) {
-      return hasRequiredFields(data, ['id', 'propertyId', 'ownerId', 'tenantId', 'monthlyRent', 'status']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['id', 'propertyId', 'ownerId', 'tenantId', 'monthlyRent', 'status']) &&
+        data.keys().hasOnly([
           'id', 'propertyId', 'propertyTitle', 'address', 'ownerId', 'ownerName',
-          'ownerRating', 'tenantId', 'tenantName', 'tenantOccupation',
+          'ownerPhone', 'ownerRating', 'tenantId', 'tenantName', 'tenantOccupation',
           'tenantPhone', 'tenantEmail', 'tenantNid', 'monthlyRent',
           'securityDeposit', 'serviceCharge', 'startDateMillis', 'endDateMillis',
-          'paymentMethod', 'noticeDays', 'vacateNoticeSubmitted', 'status',
-          'depositReturned', 'createdAt', 'updatedAt'
+          'paymentMethod', 'noticeDays', 'vacateNoticeSubmitted', 'vacateAcceptedByOwner',
+          'status', 'depositReturned', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() > 0 && data.id.size() <= 160 &&
         data.propertyId is string && data.propertyId.size() > 0 && data.propertyId.size() <= 128 &&
         data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
         data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
         data.ownerId != data.tenantId &&
-        isValidOptStr(data, 'propertyTitle', 0, 200) &&
-        isValidOptStr(data, 'address', 0, 300) &&
-        isValidOptStr(data, 'ownerName', 0, 120) &&
+        data.get('propertyTitle', '') is string && data.get('propertyTitle', '').size() <= 200 &&
+        data.get('address', '') is string && data.get('address', '').size() <= 300 &&
+        data.get('ownerName', '') is string && data.get('ownerName', '').size() <= 120 &&
+        data.get('ownerPhone', '') is string && data.get('ownerPhone', '').size() <= 30 &&
         (!('ownerRating' in data) || (data.ownerRating is number && data.ownerRating >= 0 && data.ownerRating <= 5)) &&
-        isValidOptStr(data, 'tenantName', 0, 120) &&
-        isValidOptStr(data, 'tenantOccupation', 0, 100) &&
-        isValidOptStr(data, 'tenantPhone', 0, 30) &&
-        isValidOptStr(data, 'tenantEmail', 0, 200) &&
-        isValidOptStr(data, 'tenantNid', 0, 32) &&
+        data.get('tenantName', '') is string && data.get('tenantName', '').size() <= 120 &&
+        data.get('tenantOccupation', '') is string && data.get('tenantOccupation', '').size() <= 100 &&
+        data.get('tenantPhone', '') is string && data.get('tenantPhone', '').size() <= 30 &&
+        data.get('tenantEmail', '') is string && data.get('tenantEmail', '').size() <= 200 &&
+        data.get('tenantNid', '') is string && data.get('tenantNid', '').size() <= 32 &&
         data.monthlyRent is int && data.monthlyRent > 0 && data.monthlyRent <= 10000000 &&
-        isValidOptInt(data, 'securityDeposit', 0, 100000000) &&
-        isValidOptInt(data, 'serviceCharge', 0, 1000000) &&
+        data.get('securityDeposit', 0) is int && data.get('securityDeposit', 0) >= 0 && data.get('securityDeposit', 0) <= 100000000 &&
+        data.get('serviceCharge', 0) is int && data.get('serviceCharge', 0) >= 0 && data.get('serviceCharge', 0) <= 1000000 &&
         (!('startDateMillis' in data) || (data.startDateMillis is int && data.startDateMillis > 0)) &&
         (!('endDateMillis' in data) || (data.endDateMillis is int && data.endDateMillis > 0)) &&
-        isValidOptStr(data, 'paymentMethod', 0, 100) &&
-        isValidOptInt(data, 'noticeDays', 0, 365) &&
-        isValidOptBool(data, 'vacateNoticeSubmitted') &&
+        data.get('paymentMethod', '') is string && data.get('paymentMethod', '').size() <= 100 &&
+        data.get('noticeDays', 0) is int && data.get('noticeDays', 0) >= 0 && data.get('noticeDays', 0) <= 365 &&
+        data.get('vacateNoticeSubmitted', false) is bool &&
+        data.get('vacateAcceptedByOwner', false) is bool &&
         data.status in ['active', 'completed', 'terminated', 'vacated'] &&
-        isValidOptBool(data, 'depositReturned') &&
-        isValidOptTimestamp(data, 'createdAt') &&
-        isValidOptTimestamp(data, 'updatedAt');
+        data.get('depositReturned', false) is bool &&
+        data.get('createdAt', request.time) is timestamp &&
+        data.get('updatedAt', request.time) is timestamp;
     }
 
     function isValidPayment(data) {
-      return hasRequiredFields(data, ['id', 'agreementId', 'propertyId', 'ownerId', 'tenantId', 'amount', 'status']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['id', 'agreementId', 'propertyId', 'ownerId', 'tenantId', 'amount', 'status']) &&
+        data.keys().hasOnly([
           'id', 'agreementId', 'propertyId', 'propertyTitle', 'unitLabel',
           'ownerId', 'ownerName', 'tenantId', 'tenantName', 'amount',
-          'rentMonth', 'method', 'mode', 'submittedAtLabel', 'proofDescription',
-          'reference', 'proofBlobId', 'status', 'rejectionReason',
-          'verifiedAt', 'createdAt', 'updatedAt'
+          'rentMonth', 'method', 'mode', 'direction', 'submittedAtLabel',
+          'proofDescription', 'reference', 'proofBlobId', 'status',
+          'rejectionReason', 'verifiedAt', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() > 0 && data.id.size() <= 160 &&
         data.agreementId is string && data.agreementId.size() <= 160 &&
         data.propertyId is string && data.propertyId.size() <= 128 &&
-        isValidOptStr(data, 'propertyTitle', 0, 200) &&
-        isValidOptStr(data, 'unitLabel', 0, 60) &&
+        data.get('propertyTitle', '') is string && data.get('propertyTitle', '').size() <= 200 &&
+        data.get('unitLabel', '') is string && data.get('unitLabel', '').size() <= 60 &&
         data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
         data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
         data.ownerId != data.tenantId &&
-        isValidOptStr(data, 'ownerName', 0, 120) &&
-        isValidOptStr(data, 'tenantName', 0, 120) &&
+        data.get('ownerName', '') is string && data.get('ownerName', '').size() <= 120 &&
+        data.get('tenantName', '') is string && data.get('tenantName', '').size() <= 120 &&
         data.amount is int && data.amount > 0 && data.amount <= 100000000 &&
-        isValidOptStr(data, 'rentMonth', 0, 60) &&
-        isValidOptStr(data, 'method', 0, 60) &&
+        data.get('rentMonth', '') is string && data.get('rentMonth', '').size() <= 100 &&
+        data.get('method', '') is string && data.get('method', '').size() <= 60 &&
         (!('mode' in data) || data.mode in ['digitalProof', 'cashHandover']) &&
-        isValidOptStr(data, 'submittedAtLabel', 0, 80) &&
-        isValidOptStr(data, 'proofDescription', 0, 300) &&
-        isValidOptStr(data, 'reference', 0, 120) &&
-        isValidOptStr(data, 'proofBlobId', 0, 160) &&
+        (!('direction' in data) || data.direction in ['tenantToOwner', 'ownerToTenant']) &&
+        data.get('submittedAtLabel', '') is string && data.get('submittedAtLabel', '').size() <= 80 &&
+        data.get('proofDescription', '') is string && data.get('proofDescription', '').size() <= 300 &&
+        data.get('reference', '') is string && data.get('reference', '').size() <= 120 &&
+        data.get('proofBlobId', '') is string && data.get('proofBlobId', '').size() <= 160 &&
         data.status in ['pending', 'confirmed', 'rejected'] &&
-        isValidNullableStr(data, 'rejectionReason', 500) &&
+        (!('rejectionReason' in data) || data.rejectionReason == null || (data.rejectionReason is string && data.rejectionReason.size() <= 500)) &&
         (!('verifiedAt' in data) || data.verifiedAt == null || data.verifiedAt is timestamp) &&
-        isValidOptTimestamp(data, 'createdAt') &&
-        isValidOptTimestamp(data, 'updatedAt');
+        data.get('createdAt', request.time) is timestamp &&
+        data.get('updatedAt', request.time) is timestamp;
     }
 
     function isValidRating(data, ratingId) {
-      return hasRequiredFields(data, ['agreementId', 'propertyId', 'fromUid', 'toUid', 'score']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['agreementId', 'propertyId', 'fromUid', 'toUid', 'score']) &&
+        data.keys().hasOnly([
           'agreementId', 'propertyId', 'fromUid', 'fromName', 'toUid',
           'fromRole', 'score', 'facilityScore', 'comment',
           'createdAtMillis', 'createdAt'
@@ -442,42 +415,42 @@ service cloud.firestore {
         data.toUid is string && data.toUid.size() > 0 && data.toUid.size() <= 128 &&
         data.fromUid != data.toUid &&
         ratingId == data.agreementId + '_' + request.auth.uid &&
-        isValidOptStr(data, 'fromName', 0, 120) &&
+        data.get('fromName', '') is string && data.get('fromName', '').size() <= 120 &&
         (!('fromRole' in data) || data.fromRole in ['tenant', 'propertyOwner']) &&
         data.score is int && data.score >= 1 && data.score <= 5 &&
         (!('facilityScore' in data) || data.facilityScore == null || (data.facilityScore is int && data.facilityScore >= 1 && data.facilityScore <= 5)) &&
-        isValidOptStr(data, 'comment', 0, 1000) &&
+        data.get('comment', '') is string && data.get('comment', '').size() <= 1000 &&
         (!('createdAtMillis' in data) || data.createdAtMillis is int) &&
-        isValidOptTimestamp(data, 'createdAt');
+        data.get('createdAt', request.time) is timestamp;
     }
 
     function isValidNotification(data) {
-      return hasRequiredFields(data, ['recipientUid', 'title', 'body']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['recipientUid', 'title', 'body']) &&
+        data.keys().hasOnly([
           'id', 'recipientUid', 'title', 'body', 'timeLabel', 'route',
           'leasesTab', 'historyTab', 'type', 'targetRoute', 'entityId',
           'isRead', 'createdAtMillis', 'createdAt', 'updatedAt'
         ]) &&
-        isValidOptStr(data, 'id', 0, 160) &&
+        data.get('id', '') is string && data.get('id', '').size() <= 160 &&
         data.recipientUid is string && data.recipientUid.size() > 0 && data.recipientUid.size() <= 128 &&
         data.title is string && data.title.size() <= 200 &&
         data.body is string && data.body.size() <= 1000 &&
-        isValidOptStr(data, 'timeLabel', 0, 80) &&
-        isValidOptStr(data, 'route', 0, 200) &&
-        isValidOptInt(data, 'leasesTab', 0, 10) &&
-        isValidOptInt(data, 'historyTab', 0, 10) &&
-        isValidOptStr(data, 'type', 0, 40) &&
-        isValidNullableStr(data, 'targetRoute', 200) &&
-        isValidNullableStr(data, 'entityId', 160) &&
-        isValidOptBool(data, 'isRead') &&
+        data.get('timeLabel', '') is string && data.get('timeLabel', '').size() <= 80 &&
+        data.get('route', '') is string && data.get('route', '').size() <= 200 &&
+        data.get('leasesTab', 0) is int && data.get('leasesTab', 0) >= 0 && data.get('leasesTab', 0) <= 10 &&
+        data.get('historyTab', 0) is int && data.get('historyTab', 0) >= 0 && data.get('historyTab', 0) <= 10 &&
+        data.get('type', '') is string && data.get('type', '').size() <= 40 &&
+        (!('targetRoute' in data) || data.targetRoute == null || (data.targetRoute is string && data.targetRoute.size() <= 200)) &&
+        (!('entityId' in data) || data.entityId == null || (data.entityId is string && data.entityId.size() <= 160)) &&
+        data.get('isRead', false) is bool &&
         (!('createdAtMillis' in data) || data.createdAtMillis is int) &&
-        isValidOptTimestamp(data, 'createdAt') &&
-        isValidOptTimestamp(data, 'updatedAt');
+        data.get('createdAt', request.time) is timestamp &&
+        data.get('updatedAt', request.time) is timestamp;
     }
 
     function isValidMediaBlob(data) {
-      return hasRequiredFields(data, ['ownerUid', 'contentType', 'byteLength', 'data']) &&
-        hasOnlyAllowedFields(data, [
+      return data.keys().hasAll(['ownerUid', 'contentType', 'byteLength', 'data']) &&
+        data.keys().hasOnly([
           'ownerUid', 'contentType', 'byteLength', 'data', 'metadata', 'updatedAt'
         ]) &&
         data.ownerUid is string && data.ownerUid == request.auth.uid &&
@@ -492,7 +465,7 @@ service cloud.firestore {
             data.metadata.partnerUid.size() <= 128
           ))
         )) &&
-        isValidOptTimestamp(data, 'updatedAt');
+        data.get('updatedAt', request.time) is timestamp;
     }
 
     // ===============================================================
@@ -504,12 +477,14 @@ service cloud.firestore {
         isValidUser(request.resource.data, uid);
       allow update: if isAuthenticated() &&
         isValidUser(request.resource.data, uid) &&
-        isImmutableId() &&
-        isImmutableCreatedAt() &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
         (
           (isOwner(uid) && isNidNumberImmutable()) ||
           request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['avgRating', 'ratingCount', 'updatedAt'])
+            .hasOnly(['avgRating', 'ratingCount', 'updatedAt']) ||
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['hasActiveLease', 'activeLeaseTitle', 'vacateNoticeSubmitted', 'updatedAt'])
         );
       allow delete: if false;
     }
@@ -524,8 +499,8 @@ service cloud.firestore {
         isValidProperty(request.resource.data);
       allow update: if isAuthenticated() &&
         isValidProperty(request.resource.data) &&
-        isImmutableId() &&
-        isImmutableCreatedAt() &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
         request.resource.data.ownerId == resource.data.ownerId &&
         (
           resource.data.ownerId == request.auth.uid ||
@@ -546,7 +521,11 @@ service cloud.firestore {
     // 3. Applications Collection (No Self-Rental Enforced)
     // ===============================================================
     match /applications/{appId} {
-      allow read: if isAuthenticated() &&
+      allow get: if request.auth != null &&
+        (resource == null ||
+         resource.data.tenantId == request.auth.uid ||
+         resource.data.ownerId == request.auth.uid);
+      allow list: if request.auth != null &&
         (resource.data.tenantId == request.auth.uid ||
          resource.data.ownerId == request.auth.uid);
       allow create: if isAuthenticated() &&
@@ -559,8 +538,17 @@ service cloud.firestore {
          resource.data.ownerId == request.auth.uid) &&
         request.resource.data.ownerId == resource.data.ownerId &&
         request.resource.data.tenantId == resource.data.tenantId &&
-        isImmutableId() &&
-        isImmutableCreatedAt() &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        (
+          request.resource.data.status != 'completed' ||
+          (
+            resource.data.ownerId == request.auth.uid &&
+            resource.data.status == 'approved' &&
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+          )
+        ) &&
         isValidApplication(request.resource.data);
       allow delete: if false;
     }
@@ -569,7 +557,11 @@ service cloud.firestore {
     // 4. Agreements Collection (No Self-Rental Enforced)
     // ===============================================================
     match /agreements/{agreementId} {
-      allow read: if isAuthenticated() &&
+      allow get: if request.auth != null &&
+        (resource == null ||
+         resource.data.tenantId == request.auth.uid ||
+         resource.data.ownerId == request.auth.uid);
+      allow list: if request.auth != null &&
         (resource.data.tenantId == request.auth.uid ||
          resource.data.ownerId == request.auth.uid);
       allow create: if isAuthenticated() &&
@@ -583,8 +575,8 @@ service cloud.firestore {
          resource.data.tenantId == request.auth.uid) &&
         request.resource.data.ownerId == resource.data.ownerId &&
         request.resource.data.tenantId == resource.data.tenantId &&
-        isImmutableId() &&
-        isImmutableCreatedAt() &&
+        (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
         isValidAgreement(request.resource.data);
       allow delete: if false;
     }
@@ -593,22 +585,36 @@ service cloud.firestore {
     // 5. Payments Collection (No Self-Rental Enforced)
     // ===============================================================
     match /payments/{paymentId} {
-      allow read: if isAuthenticated() &&
+      allow get: if request.auth != null &&
+        (resource == null ||
+         resource.data.tenantId == request.auth.uid ||
+         resource.data.ownerId == request.auth.uid);
+      allow list: if request.auth != null &&
         (resource.data.tenantId == request.auth.uid ||
          resource.data.ownerId == request.auth.uid);
       allow create: if isAuthenticated() &&
-        request.resource.data.tenantId == request.auth.uid &&
-        request.resource.data.ownerId != request.auth.uid &&
+        request.resource.data.ownerId != request.resource.data.tenantId &&
         request.resource.data.status == 'pending' &&
-        isValidPayment(request.resource.data);
+        isValidPayment(request.resource.data) &&
+        (
+          (request.resource.data.get('direction', 'tenantToOwner') == 'tenantToOwner' &&
+           request.resource.data.tenantId == request.auth.uid) ||
+          (request.resource.data.get('direction', 'tenantToOwner') == 'ownerToTenant' &&
+           request.resource.data.ownerId == request.auth.uid)
+        );
       allow update: if isAuthenticated() &&
         resource.data.ownerId != resource.data.tenantId &&
-        resource.data.ownerId == request.auth.uid &&
         resource.data.status == 'pending' &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'rejectionReason', 'verifiedAt', 'updatedAt']) &&
         request.resource.data.status in ['confirmed', 'rejected'] &&
-        isValidPayment(request.resource.data);
+        isValidPayment(request.resource.data) &&
+        (
+          (resource.data.get('direction', 'tenantToOwner') == 'tenantToOwner' &&
+           resource.data.ownerId == request.auth.uid) ||
+          (resource.data.get('direction', 'tenantToOwner') == 'ownerToTenant' &&
+           resource.data.tenantId == request.auth.uid)
+        );
       allow delete: if false;
     }
 
@@ -626,14 +632,18 @@ service cloud.firestore {
     // 7. Notifications Collection
     // ===============================================================
     match /notifications/{notifId} {
-      allow read, delete: if isAuthenticated() &&
+      allow get: if request.auth != null &&
+        (resource == null || resource.data.recipientUid == request.auth.uid);
+      allow list: if request.auth != null &&
+        resource.data.recipientUid == request.auth.uid;
+      allow delete: if request.auth != null &&
         resource.data.recipientUid == request.auth.uid;
       allow create: if isAuthenticated() &&
         isValidNotification(request.resource.data);
       allow update: if isAuthenticated() &&
         resource.data.recipientUid == request.auth.uid &&
         request.resource.data.recipientUid == resource.data.recipientUid &&
-        isImmutableCreatedAt() &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
         isValidNotification(request.resource.data);
     }
 
@@ -665,7 +675,12 @@ service cloud.firestore {
     }
 
     match /nid_documents/{docId} {
-      allow read: if isAuthenticated() &&
+      allow get: if request.auth != null &&
+        (resource == null ||
+         resource.data.ownerUid == request.auth.uid ||
+         (resource.data.metadata is map &&
+          resource.data.metadata.partnerUid == request.auth.uid));
+      allow list: if request.auth != null &&
         (resource.data.ownerUid == request.auth.uid ||
          (resource.data.metadata is map &&
           resource.data.metadata.partnerUid == request.auth.uid));
@@ -680,9 +695,18 @@ service cloud.firestore {
     }
 
     match /payment_proofs/{docId} {
-      allow read: if isAuthenticated() &&
+      allow get: if request.auth != null &&
+        (resource == null ||
+         resource.data.ownerUid == request.auth.uid ||
+         ('metadata' in resource.data &&
+          resource.data.metadata is map &&
+          'partnerUid' in resource.data.metadata &&
+          resource.data.metadata.partnerUid == request.auth.uid));
+      allow list: if request.auth != null &&
         (resource.data.ownerUid == request.auth.uid ||
-         (resource.data.metadata is map &&
+         ('metadata' in resource.data &&
+          resource.data.metadata is map &&
+          'partnerUid' in resource.data.metadata &&
           resource.data.metadata.partnerUid == request.auth.uid));
       allow create: if isAuthenticated() &&
         isValidMediaBlob(request.resource.data);

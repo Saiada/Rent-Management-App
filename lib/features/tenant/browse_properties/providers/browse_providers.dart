@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/browse_properties_models.dart';
 import '../../../../core/models/owner_models.dart';
 import '../../../../core/services/firebase_bootstrap.dart';
@@ -27,10 +31,30 @@ final browsePropertiesProvider =
 );
 
 class BrowsePropertiesNotifier extends AsyncNotifier<List<PropertyListing>> {
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
+
   @override
   Future<List<PropertyListing>> build() {
     final repo = ref.watch(browseRepositoryProvider);
     final scope = ref.watch(_browseUserScopeProvider);
+    _sub?.cancel();
+    if (!isFlutterTest &&
+        FirebaseBootstrap.isReady &&
+        !isDemoAccount(scope.email)) {
+      _sub = FirebaseFirestore.instance
+          .collection('properties')
+          .snapshots()
+          .listen((_) async {
+        try {
+          final latest = await repo.getVacantProperties(
+            excludeOwnerId: scope.id,
+            userEmail: scope.email,
+          );
+          state = AsyncData(latest);
+        } catch (_) {}
+      });
+      ref.onDispose(() => _sub?.cancel());
+    }
     return repo.getVacantProperties(
       excludeOwnerId: scope.id,
       userEmail: scope.email,

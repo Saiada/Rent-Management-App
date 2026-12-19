@@ -12,6 +12,7 @@ class RentInvoice {
   final String propertyTitle;  // "Skyline Terrace • Apt 5C"
   final double baseRent;
   final double serviceCharge;
+  final double securityDeposit;
   final double totalPayable;
   final String landlordName;
   final String dueByLabel;     // "05 May 2025"
@@ -22,6 +23,7 @@ class RentInvoice {
     required this.propertyTitle,
     required this.baseRent,
     required this.serviceCharge,
+    this.securityDeposit = 0,
     required this.totalPayable,
     required this.landlordName,
     required this.dueByLabel,
@@ -33,6 +35,7 @@ class RentInvoice {
         propertyTitle: json['propertyTitle'] as String,
         baseRent: (json['baseRent'] as num).toDouble(),
         serviceCharge: (json['serviceCharge'] as num).toDouble(),
+        securityDeposit: (json['securityDeposit'] as num?)?.toDouble() ?? 0,
         totalPayable: (json['totalPayable'] as num).toDouble(),
         landlordName: json['landlordName'] as String,
         dueByLabel: json['dueByLabel'] as String,
@@ -45,6 +48,15 @@ class PaymentRecord {
   final String amountLabel;      // "৳83,000"
   final String submittedAtLabel; // "01 May 2025, 11:30 AM"
   final PaymentRecordStatus status;
+  final String direction;        // 'tenantToOwner' or 'ownerToTenant'
+  final String proofBlobId;
+  final String proofDescription;
+  final String reference;
+  final String rentMonth;
+  final String propertyTitle;
+  final String method;
+  final String rejectionReason;
+  final bool isRejected;
 
   const PaymentRecord({
     required this.id,
@@ -52,7 +64,40 @@ class PaymentRecord {
     required this.amountLabel,
     required this.submittedAtLabel,
     required this.status,
+    this.direction = 'tenantToOwner',
+    this.proofBlobId = '',
+    this.proofDescription = '',
+    this.reference = '',
+    this.rentMonth = '',
+    this.propertyTitle = '',
+    this.method = '',
+    this.rejectionReason = '',
+    this.isRejected = false,
   });
+
+  bool get isDepositReturn => direction == 'ownerToTenant';
+
+  PaymentRecord copyWith({
+    PaymentRecordStatus? status,
+    String? rejectionReason,
+    bool? isRejected,
+  }) =>
+      PaymentRecord(
+        id: id,
+        mode: mode,
+        amountLabel: amountLabel,
+        submittedAtLabel: submittedAtLabel,
+        status: status ?? this.status,
+        direction: direction,
+        proofBlobId: proofBlobId,
+        proofDescription: proofDescription,
+        reference: reference,
+        rentMonth: rentMonth,
+        propertyTitle: propertyTitle,
+        method: method,
+        rejectionReason: rejectionReason ?? this.rejectionReason,
+        isRejected: isRejected ?? this.isRejected,
+      );
 
   factory PaymentRecord.fromJson(Map<String, dynamic> json) => PaymentRecord(
         id: json['id'] as String,
@@ -60,6 +105,15 @@ class PaymentRecord {
         amountLabel: json['amountLabel'] as String,
         submittedAtLabel: json['submittedAtLabel'] as String,
         status: PaymentRecordStatus.values.byName(json['status'] as String),
+        direction: json['direction'] as String? ?? 'tenantToOwner',
+        proofBlobId: json['proofBlobId'] as String? ?? '',
+        proofDescription: json['proofDescription'] as String? ?? '',
+        reference: json['reference'] as String? ?? '',
+        rentMonth: json['rentMonth'] as String? ?? '',
+        propertyTitle: json['propertyTitle'] as String? ?? '',
+        method: json['method'] as String? ?? '',
+        rejectionReason: json['rejectionReason'] as String? ?? '',
+        isRejected: json['isRejected'] as bool? ?? false,
       );
 }
 

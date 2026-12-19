@@ -66,37 +66,48 @@ class LeaseReviewScreen extends ConsumerWidget {
       await authNotifier.updatePhoneNumber(sharedPhone);
     }
 
-    await leaseNotifier.signAsTenant();
-    // NEW UPDATE (Requested Lease Panel + Mini Phase 4.1)
-    await historyNotifier.addRequestedLease(
-      RequestedLeaseItem(
-        id: 'req-${lease.id}',
-        propertyId: lease.id,
-        propertyTitle: lease.propertyTitle,
-        address: lease.zoneLabel,
-        ownerId: lease.ownerId,
-        landlordName: lease.landlordName,
-        monthlyRent: lease.agreedMonthlyRent.round(),
-        requestedAtLabel: 'Just now',
-        note:
-            'Applied with Verified NID ($maskedNid) — Move-in: ${result.requestedMoveInMonth}',
-        status: LeaseRequestStatus.pending,
-        requestedMoveInMonth: result.requestedMoveInMonth,
-        sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-        messages: [
-          LeaseNegotiationMessage(
-            senderRole: 'tenant',
-            senderName: tenantName,
-            message: result.sharePhoneBeforeApproval &&
-                    sharedPhone != null &&
-                    sharedPhone.isNotEmpty
-                ? 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}. Phone shared: $sharedPhone'
-                : 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}.',
-            timestampLabel: 'Just now',
-          ),
-        ],
-      ),
-    );
+    try {
+      // Save to Firestore & Requested Lease BEFORE switching local LeaseReview UI to Signed
+      await historyNotifier.addRequestedLease(
+        RequestedLeaseItem(
+          id: 'req-${lease.id}',
+          propertyId: lease.id,
+          propertyTitle: lease.propertyTitle,
+          address: lease.zoneLabel,
+          ownerId: lease.ownerId,
+          landlordName: lease.landlordName,
+          monthlyRent: lease.agreedMonthlyRent.round(),
+          requestedAtLabel: 'Just now',
+          note:
+              'Applied with Verified NID ($maskedNid) — Move-in: ${result.requestedMoveInMonth}',
+          status: LeaseRequestStatus.pending,
+          requestedMoveInMonth: result.requestedMoveInMonth,
+          sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+          messages: [
+            LeaseNegotiationMessage(
+              senderRole: 'tenant',
+              senderName: tenantName,
+              message: result.sharePhoneBeforeApproval &&
+                      sharedPhone != null &&
+                      sharedPhone.isNotEmpty
+                  ? 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}. Phone shared: $sharedPhone'
+                  : 'Applied with Verified NID ($maskedNid) for move-in: ${result.requestedMoveInMonth}.',
+              timestampLabel: 'Just now',
+            ),
+          ],
+        ),
+      );
+      await leaseNotifier.signAsTenant();
+    } catch (e) {
+      if (!context.mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not submit application: $msg')),
+        );
+      return;
+    }
 
     // NEW UPDATE (Feedback #4 - Save to In-App Notifications BEFORE firing OS notification)
     notifNotifier.addNotification(
@@ -158,38 +169,49 @@ class LeaseReviewScreen extends ConsumerWidget {
       await authNotifier.updatePhoneNumber(sharedPhone);
     }
 
-    await leaseNotifier.requestNegotiation(
-      message: result.message,
-      proposedRent: result.proposedRent,
-      requestedMoveInMonth: result.requestedMoveInMonth,
-      sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-    );
-    // NEW UPDATE (Requested Lease Panel)
-    await historyNotifier.addRequestedLease(
-      RequestedLeaseItem(
-        id: 'req-${lease.id}',
-        propertyId: lease.id,
-        propertyTitle: lease.propertyTitle,
-        address: lease.zoneLabel,
-        ownerId: lease.ownerId,
-        landlordName: lease.landlordName,
-        monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
-        requestedAtLabel: 'Just now',
-        note: '${result.message}$proposedLabel',
-        status: LeaseRequestStatus.negotiating,
+    try {
+      // Save to Firestore & Requested Lease BEFORE showing negotiation-sent banner
+      await historyNotifier.addRequestedLease(
+        RequestedLeaseItem(
+          id: 'req-${lease.id}',
+          propertyId: lease.id,
+          propertyTitle: lease.propertyTitle,
+          address: lease.zoneLabel,
+          ownerId: lease.ownerId,
+          landlordName: lease.landlordName,
+          monthlyRent: result.proposedRent ?? lease.agreedMonthlyRent.round(),
+          requestedAtLabel: 'Just now',
+          note: '${result.message}$proposedLabel',
+          status: LeaseRequestStatus.negotiating,
+          requestedMoveInMonth: result.requestedMoveInMonth,
+          sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
+          messages: [
+            LeaseNegotiationMessage(
+              senderRole: 'tenant',
+              senderName: tenantName,
+              message: result.message,
+              proposedRent: result.proposedRent,
+              timestampLabel: 'Just now',
+            ),
+          ],
+        ),
+      );
+      await leaseNotifier.requestNegotiation(
+        message: result.message,
+        proposedRent: result.proposedRent,
         requestedMoveInMonth: result.requestedMoveInMonth,
         sharePhoneBeforeApproval: result.sharePhoneBeforeApproval,
-        messages: [
-          LeaseNegotiationMessage(
-            senderRole: 'tenant',
-            senderName: tenantName,
-            message: result.message,
-            proposedRent: result.proposedRent,
-            timestampLabel: 'Just now',
-          ),
-        ],
-      ),
-    );
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not send negotiation request: $msg')),
+        );
+      return;
+    }
     // NEW UPDATE (Feedback #4 - Save negotiation alert to In-App Notifications)
     notifNotifier.addNotification(
       title: 'Negotiation Request Sent',
@@ -283,15 +305,6 @@ class LeaseReviewScreen extends ConsumerWidget {
               if (lease.status == LeaseReviewStatus.awaitingTenantSignature) ...[
                 if (negotiation == NegotiationStatus.requested) ...[
                   _NegotiationPendingCard(landlordName: lease.landlordName),
-                  const SizedBox(height: 8),
-                  _DemoOwnerActions(
-                    onEdit: () => ref
-                        .read(leaseReviewProvider.notifier)
-                        .ownerEditLeaseDemo(),
-                    onReject: () => ref
-                        .read(leaseReviewProvider.notifier)
-                        .ownerRejectNegotiationDemo(),
-                  ),
                 ] else ...[
                   // UPDATED SECTION (Mini Phase 4.1 - Apply with Verified NID CTA)
                   _SignSection(
@@ -345,17 +358,6 @@ class LeaseReviewScreen extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  if (negotiation == NegotiationStatus.counterOffer) ...[
-                    const SizedBox(height: 8),
-                    _DemoOwnerActions(
-                      onEdit: () => ref
-                          .read(leaseReviewProvider.notifier)
-                          .ownerEditLeaseDemo(),
-                      onReject: () => ref
-                          .read(leaseReviewProvider.notifier)
-                          .ownerRejectNegotiationDemo(),
-                    ),
-                  ],
                 ],
               ] else
                 const _AwaitingLandlordCard(),
@@ -666,37 +668,6 @@ class _NegotiationDialogState extends State<_NegotiationDialog> {
             );
           },
           child: const Text('Send Request'),
-        ),
-      ],
-    );
-  }
-}
-
-/// DEMO ONLY — these stand in for the OWNER app. Delete when the
-/// backend lands; real responses arrive as push notifications.
-class _DemoOwnerActions extends StatelessWidget {
-  final VoidCallback onEdit;
-  final VoidCallback onReject;
-  const _DemoOwnerActions({required this.onEdit, required this.onReject});
-
-  @override
-  Widget build(BuildContext context) {
-    // UPDATED SECTION (Overflow Guard on Demo Owner Actions)
-    return Wrap(
-      alignment: WrapAlignment.end,
-      spacing: 8,
-      children: [
-        TextButton.icon(
-          onPressed: onEdit,
-          icon: const Icon(Icons.edit_outlined, size: 16),
-          label: const Text('Demo: owner edits lease',
-              style: TextStyle(fontSize: 12)),
-        ),
-        TextButton.icon(
-          onPressed: onReject,
-          icon: const Icon(Icons.cancel_outlined, size: 16),
-          label: const Text('Demo: owner rejects',
-              style: TextStyle(fontSize: 12)),
         ),
       ],
     );

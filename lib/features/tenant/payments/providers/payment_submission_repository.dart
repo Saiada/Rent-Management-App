@@ -1,10 +1,16 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/constants/validators.dart';
 import '../../../../core/models/owner_workspace_models.dart';
 import '../../../../core/models/payment_submission_models.dart';
+import '../../../../core/routing/app_router.dart';
+import '../../../../core/services/cross_user_notification_service.dart';
+import '../../../../core/services/image_compressor.dart';
 import '../../../../core/services/payment_rating_mapper.dart';
+import '../../../../core/services/storage_service.dart';
 
 abstract class PaymentSubmissionRepository {
   Future<PaymentSubmissionData> getSubmissionData();
@@ -12,12 +18,23 @@ abstract class PaymentSubmissionRepository {
     required String paidAtLabel,
     String? transactionRef,
     String? attachmentName,
+    int? customAmount,
+    String? paymentCategory,
+    Uint8List? attachmentBytes,
   });
   Future<PaymentSubmissionData> submitCashHandover({
     required String paidAtLabel,
     String? transactionRef,
     String? attachmentName,
+    int? customAmount,
+    String? paymentCategory,
+    Uint8List? attachmentBytes,
   });
+  Future<PaymentSubmissionData> confirmDepositReturn(String paymentId);
+  Future<PaymentSubmissionData> rejectDepositReturn(
+    String paymentId,
+    String reason,
+  );
 }
 
 class MockPaymentSubmissionRepository implements PaymentSubmissionRepository {
@@ -85,6 +102,9 @@ class MockPaymentSubmissionRepository implements PaymentSubmissionRepository {
     required String paidAtLabel,
     String? transactionRef,
     String? attachmentName,
+    int? customAmount,
+    String? paymentCategory,
+    Uint8List? attachmentBytes,
   }) async {
     _add(mode: SubmissionMode.digitalProof, submittedAtLabel: paidAtLabel);
     return _data();
@@ -95,6 +115,9 @@ class MockPaymentSubmissionRepository implements PaymentSubmissionRepository {
     required String paidAtLabel,
     String? transactionRef,
     String? attachmentName,
+    int? customAmount,
+    String? paymentCategory,
+    Uint8List? attachmentBytes,
   }) async {
     _add(mode: SubmissionMode.cashHandover, submittedAtLabel: paidAtLabel);
     return _data();
@@ -115,6 +138,38 @@ class MockPaymentSubmissionRepository implements PaymentSubmissionRepository {
         status: r.mode == SubmissionMode.cashHandover
             ? PaymentRecordStatus.cashConfirmed
             : PaymentRecordStatus.approved,
+        direction: r.direction,
+        proofBlobId: r.proofBlobId,
+        proofDescription: r.proofDescription,
+        reference: r.reference,
+        rentMonth: r.rentMonth,
+        propertyTitle: r.propertyTitle,
+        method: r.method,
+      );
+    }
+    return _data();
+  }
+
+  @override
+  Future<PaymentSubmissionData> confirmDepositReturn(String paymentId) async {
+    final idx = _records.indexWhere((r) => r.id == paymentId);
+    if (idx != -1) {
+      _records[idx] =
+          _records[idx].copyWith(status: PaymentRecordStatus.approved);
+    }
+    return _data();
+  }
+
+  @override
+  Future<PaymentSubmissionData> rejectDepositReturn(
+    String paymentId,
+    String reason,
+  ) async {
+    final idx = _records.indexWhere((r) => r.id == paymentId);
+    if (idx != -1) {
+      _records[idx] = _records[idx].copyWith(
+        rejectionReason: reason,
+        isRejected: true,
       );
     }
     return _data();
@@ -174,10 +229,17 @@ class FirebasePaymentSubmissionRepository
     }
 
     final now = DateTime.now();
+    final startMillis = (active['startDateMillis'] as num?)?.toInt();
+    final leaseStart = startMillis != null
+        ? DateTime.fromMillisecondsSinceEpoch(startMillis)
+        : now;
+    final billingBase = leaseStart.isAfter(now) ? leaseStart : now;
     final baseRent = (active['monthlyRent'] as num?)?.toDouble() ?? 0;
     final serviceCharge = (active['serviceCharge'] as num?)?.toDouble() ?? 0;
-    final monthLabel = DateFormat('MMMM yyyy').format(now);
-    final dueByLabel = '05 ${DateFormat('MMM yyyy').format(now)}';
+    final securityDeposit =
+        (active['securityDeposit'] as num?)?.toDouble() ?? baseRent * 2;
+    final monthLabel = DateFormat('MMMM yyyy').format(billingBase);
+    final dueByLabel = '05 ${DateFormat('MMM yyyy').format(billingBase)}';
 
     final paymentsSnap = await _firestore
         .collection('payments')
@@ -189,11 +251,12 @@ class FirebasePaymentSubmissionRepository
 
     return PaymentSubmissionData(
       invoice: RentInvoice(
-        id: 'inv-${active['id']}-${DateFormat('yyyy-MM').format(now)}',
+        id: 'inv-${active['id']}-${DateFormat('yyyy-MM').format(billingBase)}',
         monthLabel: monthLabel,
         propertyTitle: active['propertyTitle'] as String? ?? 'Active Lease',
         baseRent: baseRent,
         serviceCharge: serviceCharge,
+        securityDeposit: securityDeposit,
         totalPayable: baseRent + serviceCharge,
         landlordName: active['ownerName'] as String? ?? 'Property Owner',
         dueByLabel: dueByLabel,
@@ -207,6 +270,9 @@ class FirebasePaymentSubmissionRepository
     required String paidAtLabel,
     String? transactionRef,
     String? attachmentName,
+    int? customAmount,
+    String? paymentCategory,
+    Uint8List? attachmentBytes,
   }) async {
     final active = await _loadActiveAgreement();
     if (active == null) {
@@ -224,15 +290,47 @@ class FirebasePaymentSubmissionRepository
 
     final baseRent = (active['monthlyRent'] as num?)?.toInt() ?? 0;
     final serviceCharge = (active['serviceCharge'] as num?)?.toInt() ?? 0;
-    final total = baseRent + serviceCharge;
+    final total =
+        (customAmount != null && customAmount > 0) ? customAmount : (baseRent + serviceCharge);
     final now = DateTime.now();
+    final startMillis = (active['startDateMillis'] as num?)?.toInt();
+    final leaseStart = startMillis != null
+        ? DateTime.fromMillisecondsSinceEpoch(startMillis)
+        : now;
+    final billingBase = leaseStart.isAfter(now) ? leaseStart : now;
+    final monthStr = DateFormat('MMMM yyyy').format(billingBase);
+    final cat = (paymentCategory ?? '').trim();
+    final effectiveRentMonth = (cat.isNotEmpty && cat != 'Monthly Rent + Service')
+        ? '$cat • $monthStr'
+        : monthStr;
+
     final paymentId = 'pay-${now.millisecondsSinceEpoch}';
+    final propertyId = active['propertyId'] as String? ?? '';
+    var proofBlobId = '';
+    if (attachmentBytes != null && attachmentBytes.isNotEmpty) {
+      final compressed = await ImageCompressor.compressToLimit(attachmentBytes);
+      final sizeErr = FirestoreBlobStorageService.validateBytes(compressed);
+      if (sizeErr != null) {
+        throw Exception(sizeErr);
+      }
+      proofBlobId = await FirestoreBlobStorageService(firestore: _firestore)
+          .uploadBlob(
+        collection: RentleyMediaCollection.paymentProofs,
+        documentId: paymentId,
+        bytes: compressed,
+        ownerUid: tenantId,
+        metadata: {
+          'partnerUid': ownerId,
+          'propertyId': propertyId,
+        },
+      );
+    }
     final isCash = mode == SubmissionMode.cashHandover;
 
     final payload = paymentToFirestoreMap(
       id: paymentId,
       agreementId: active['id'] as String? ?? '',
-      propertyId: active['propertyId'] as String? ?? '',
+      propertyId: propertyId,
       propertyTitle: propertyTitle,
       unitLabel: unitLabel,
       ownerId: ownerId,
@@ -240,7 +338,7 @@ class FirebasePaymentSubmissionRepository
       tenantId: tenantId,
       tenantName: tenantName,
       amount: total,
-      rentMonth: DateFormat('MMMM yyyy').format(now),
+      rentMonth: effectiveRentMonth,
       method: isCash ? 'Cash' : 'Digital Proof',
       mode: mode,
       submittedAtLabel: paidAtLabel,
@@ -248,6 +346,7 @@ class FirebasePaymentSubmissionRepository
           ? attachmentName!.trim()
           : (isCash ? 'Cash handover confirmation' : 'Digital payment proof'),
       reference: (transactionRef ?? '').trim(),
+      proofBlobId: proofBlobId,
       status: OwnerPaymentStatus.pending,
     );
 
@@ -257,6 +356,15 @@ class FirebasePaymentSubmissionRepository
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 
+    await CrossUserNotificationService.notifyUser(
+      recipientUid: ownerId,
+      title: isCash ? 'Cash Rent Handover Submitted' : 'New Rent Payment Proof',
+      body:
+          '$tenantName submitted ৳$total ($effectiveRentMonth) proof for $rawTitle.',
+      route: AppRoutes.ownerPayments,
+      firestore: _firestore,
+    );
+
     return getSubmissionData();
   }
 
@@ -265,12 +373,18 @@ class FirebasePaymentSubmissionRepository
     required String paidAtLabel,
     String? transactionRef,
     String? attachmentName,
+    int? customAmount,
+    String? paymentCategory,
+    Uint8List? attachmentBytes,
   }) =>
       _submit(
         mode: SubmissionMode.digitalProof,
         paidAtLabel: paidAtLabel,
         transactionRef: transactionRef,
         attachmentName: attachmentName,
+        customAmount: customAmount,
+        paymentCategory: paymentCategory,
+        attachmentBytes: attachmentBytes,
       );
 
   @override
@@ -278,11 +392,70 @@ class FirebasePaymentSubmissionRepository
     required String paidAtLabel,
     String? transactionRef,
     String? attachmentName,
+    int? customAmount,
+    String? paymentCategory,
+    Uint8List? attachmentBytes,
   }) =>
       _submit(
         mode: SubmissionMode.cashHandover,
         paidAtLabel: paidAtLabel,
         transactionRef: transactionRef,
         attachmentName: attachmentName,
+        customAmount: customAmount,
+        paymentCategory: paymentCategory,
+        attachmentBytes: attachmentBytes,
       );
+
+  @override
+  Future<PaymentSubmissionData> confirmDepositReturn(String paymentId) async {
+    final docRef = _firestore.collection('payments').doc(paymentId);
+    final snap = await docRef.get();
+    await docRef.set({
+      'status': OwnerPaymentStatus.confirmed.name,
+      'rejectionReason': '',
+      'verifiedAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    final ownerId = snap.data()?['ownerId'] as String? ?? '';
+    final propTitle = snap.data()?['propertyTitle'] as String? ?? 'your lease';
+    if (ownerId.isNotEmpty) {
+      await CrossUserNotificationService.notifyUser(
+        recipientUid: ownerId,
+        title: 'Security Deposit Return Confirmed',
+        body: '$tenantName confirmed receipt of the returned security deposit for $propTitle.',
+        route: AppRoutes.ownerPayments,
+        firestore: _firestore,
+      );
+    }
+    return getSubmissionData();
+  }
+
+  @override
+  Future<PaymentSubmissionData> rejectDepositReturn(
+    String paymentId,
+    String reason,
+  ) async {
+    final docRef = _firestore.collection('payments').doc(paymentId);
+    final snap = await docRef.get();
+    await docRef.set({
+      'status': OwnerPaymentStatus.rejected.name,
+      'rejectionReason': reason,
+      'verifiedAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    final ownerId = snap.data()?['ownerId'] as String? ?? '';
+    final propTitle = snap.data()?['propertyTitle'] as String? ?? 'your lease';
+    if (ownerId.isNotEmpty) {
+      await CrossUserNotificationService.notifyUser(
+        recipientUid: ownerId,
+        title: 'Deposit Return Disputed by Tenant',
+        body: '$tenantName disputed the security deposit return for $propTitle: $reason',
+        route: AppRoutes.ownerPayments,
+        firestore: _firestore,
+      );
+    }
+    return getSubmissionData();
+  }
 }

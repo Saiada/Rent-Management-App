@@ -12,29 +12,7 @@ final ratingsListProvider =
     NotifierProvider<RatingsNotifier, List<RatingModel>>(RatingsNotifier.new);
 
 class RatingsNotifier extends Notifier<List<RatingModel>> {
-  bool _hydrated = false;
-
-  Future<void> _hydrateFromFirestore(bool Function() isDisposed) async {
-    if (_hydrated) return;
-    _hydrated = true;
-    try {
-      final snap =
-          await FirebaseFirestore.instance.collection('ratings').get();
-      if (isDisposed()) return;
-      final loaded = snap.docs
-          .map((d) => RatingModel.fromMap(d.data()))
-          .toList();
-      if (loaded.isEmpty) return;
-      final existingIds = state.map((r) => r.documentId).toSet();
-      final merged = [
-        ...state,
-        ...loaded.where((r) => !existingIds.contains(r.documentId)),
-      ];
-      state = merged;
-    } catch (_) {
-      // Non-fatal offline/unauthenticated startup check.
-    }
-  }
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
 
   Future<void> _persistToFirestore(RatingModel rating) async {
     try {
@@ -68,11 +46,35 @@ class RatingsNotifier extends Notifier<List<RatingModel>> {
 
   @override
   List<RatingModel> build() {
+    _sub?.cancel();
+    _sub = null;
     var disposed = false;
-    ref.onDispose(() => disposed = true);
+    ref.onDispose(() {
+      disposed = true;
+      _sub?.cancel();
+      _sub = null;
+    });
 
-    if (!isFlutterTest && FirebaseBootstrap.isReady && !_hydrated) {
-      unawaited(_hydrateFromFirestore(() => disposed));
+    if (!isFlutterTest && FirebaseBootstrap.isReady) {
+      try {
+        _sub = FirebaseFirestore.instance
+            .collection('ratings')
+            .snapshots()
+            .listen(
+          (snap) {
+            if (disposed) return;
+            final remote = snap.docs
+                .map((d) => RatingModel.fromMap(d.data()))
+                .toList();
+            final remoteIds = remote.map((r) => r.documentId).toSet();
+            state = [
+              ...remote,
+              ...state.where((r) => !remoteIds.contains(r.documentId)),
+            ];
+          },
+          onError: (_) {},
+        );
+      } catch (_) {}
     }
     return const [];
   }

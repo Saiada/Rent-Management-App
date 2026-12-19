@@ -40,6 +40,9 @@ Map<String, dynamic> propertyToFirestoreMap({
         paymentMethod: 'bKash / Bank Transfer',
         tenantPaysUtilities: true,
         renewalByMutualAgreement: true,
+        paymentWindow: '1st to 5th',
+        tenantPreference: property.tenantPreference,
+        houseRules: property.houseRules,
       );
 
   return {
@@ -62,11 +65,13 @@ Map<String, dynamic> propertyToFirestoreMap({
     'securityDeposit': effectiveTemplate.securityDeposit,
     'serviceCharge': effectiveTemplate.serviceCharge,
     'amenities': property.amenities,
-    'minLeaseDuration': '${effectiveTemplate.leaseDurationMonths} Months',
-    'noticePeriod':
-        '${(effectiveTemplate.noticeDays / 30).round().clamp(1, 12)} Months',
-    'tenantPreference': property.tenantPreference,
-    'houseRules': property.houseRules,
+    'minLeaseDuration':
+        '${effectiveTemplate.leaseDurationMonths} ${effectiveTemplate.leaseDurationMonths == 1 ? 'Month' : 'Months'}',
+    'noticePeriod': effectiveTemplate.noticeDays < 30
+        ? '${effectiveTemplate.noticeDays} Days'
+        : '${(effectiveTemplate.noticeDays / 30).round().clamp(1, 12)} ${(effectiveTemplate.noticeDays / 30).round().clamp(1, 12) == 1 ? 'Month' : 'Months'}',
+    'tenantPreference': effectiveTemplate.tenantPreference,
+    'houseRules': effectiveTemplate.houseRules,
     'occupied': property.occupied,
     'status': property.occupied ? 'occupied' : 'vacant',
     'tenantName': property.tenantName,
@@ -145,12 +150,21 @@ OwnerLeaseTemplate templateFromFirestoreMap(
       paymentMethod: parsed.paymentMethod,
       tenantPaysUtilities: parsed.tenantPaysUtilities,
       renewalByMutualAgreement: parsed.renewalByMutualAgreement,
+      paymentWindow: parsed.paymentWindow,
+      tenantPreference: parsed.tenantPreference.isNotEmpty
+          ? parsed.tenantPreference
+          : (data['tenantPreference'] as String? ?? 'Any'),
+      houseRules: parsed.houseRules.isNotEmpty
+          ? parsed.houseRules
+          : (data['houseRules'] as String? ?? ''),
     );
   }
   final durationMonths =
       _parseFirstInt(data['minLeaseDuration'] as String? ?? '12', 12);
-  final noticeMonths =
-      _parseFirstInt(data['noticePeriod'] as String? ?? '2', 2);
+  final rawNotice = (data['noticePeriod'] as String? ?? '2 months').toLowerCase();
+  final noticeDays = rawNotice.contains('day')
+      ? _parseFirstInt(rawNotice, 15)
+      : _parseFirstInt(rawNotice, 2) * 30;
   return OwnerLeaseTemplate(
     id: 'tpl-$docId',
     propertyId: docId,
@@ -162,10 +176,13 @@ OwnerLeaseTemplate templateFromFirestoreMap(
     securityDeposit: (data['securityDeposit'] as num?)?.toInt() ?? 0,
     serviceCharge: (data['serviceCharge'] as num?)?.toInt() ?? 0,
     leaseDurationMonths: durationMonths,
-    noticeDays: noticeMonths * 30,
+    noticeDays: noticeDays,
     paymentMethod: 'bKash / Bank Transfer',
     tenantPaysUtilities: true,
     renewalByMutualAgreement: true,
+    paymentWindow: '1st to 5th',
+    tenantPreference: data['tenantPreference'] as String? ?? 'Any',
+    houseRules: data['houseRules'] as String? ?? '',
   );
 }
 
@@ -178,6 +195,13 @@ PropertyListing listingFromFirestoreMap(
           ?.map((e) => e.toString())
           .toList() ??
       const <String>[];
+  final isOccupied =
+      data['occupied'] == true || data['status'] == 'occupied';
+  final minDur = (data['minLeaseDuration'] as String? ?? '').trim();
+  final durText = minDur.isNotEmpty
+      ? minDur
+      : '${tpl.leaseDurationMonths} ${tpl.leaseDurationMonths == 1 ? 'Month' : 'Months'}';
+  final contractInfo = isOccupied ? 'On Contract • $durText' : '';
   final serviceLabel = tpl.serviceCharge > 0
       ? 'Service charge ${formatBdt(tpl.serviceCharge)} extra'
       : 'Utility sub-meters separate';
@@ -200,6 +224,8 @@ PropertyListing listingFromFirestoreMap(
     monthlyRent: tpl.monthlyRent.toDouble(),
     serviceCharge: tpl.serviceCharge.toDouble(),
     rentNote: serviceLabel,
+    isOccupied: isOccupied,
+    contractInfo: contractInfo,
   );
 }
 
@@ -300,6 +326,10 @@ PropertyDetail detailFromFirestoreMap(
     amenities: prop.amenities
         .map((label) => PropertyAmenity(icon: _iconForAmenity(label), title: label))
         .toList(),
+    isOccupied: prop.occupied,
+    contractInfo: prop.occupied
+        ? 'On Contract • ${tpl.leaseDurationMonths} ${tpl.leaseDurationMonths == 1 ? 'Month' : 'Months'}'
+        : '',
   );
 }
 
@@ -311,20 +341,27 @@ LeaseReviewData leaseReviewFromFirestoreMap(
   final tpl = templateFromFirestoreMap(docId, data);
   final ownerId = data['ownerId'] as String? ?? 'owner-rafiq';
   final ownerName = data['ownerName'] as String? ?? 'Verified Owner';
-  final noticeMonths = (tpl.noticeDays / 30).round().clamp(1, 12);
+  final noticeLabel = tpl.noticeDays < 30
+      ? '${tpl.noticeDays} days'
+      : '${(tpl.noticeDays / 30).round().clamp(1, 12)} month(s) (${tpl.noticeDays} days)';
+  final effectivePreference = tpl.tenantPreference.isNotEmpty
+      ? tpl.tenantPreference
+      : prop.tenantPreference;
+  final effectiveRules =
+      tpl.houseRules.trim().isNotEmpty ? tpl.houseRules.trim() : prop.houseRules.trim();
 
   final clauses = <LeaseClause>[
     LeaseClause(
       number: 1,
       title: 'Premises & Permitted Use',
       body:
-          'The Tenant shall occupy ${prop.title} (${prop.unitLabel}) solely for residential use (${prop.tenantPreference} preference). Subletting is prohibited without prior written approval.',
+          'The Tenant shall occupy ${prop.title} (${prop.unitLabel}) solely for residential use ($effectivePreference preference). Subletting is prohibited without prior written approval.',
     ),
     LeaseClause(
       number: 2,
       title: 'Monthly Rent & Service Charge',
       body:
-          'Monthly rent is ${formatBdt(tpl.monthlyRent)} plus a monthly service charge of ${formatBdt(tpl.serviceCharge)}, payable via ${tpl.paymentMethod} within the 1st to 5th of each month.',
+          'Monthly rent is ${formatBdt(tpl.monthlyRent)} plus a monthly service charge of ${formatBdt(tpl.serviceCharge)}, payable via ${tpl.paymentMethod} during the ${tpl.paymentWindow} of each month.',
     ),
     LeaseClause(
       number: 3,
@@ -343,13 +380,13 @@ LeaseReviewData leaseReviewFromFirestoreMap(
       number: 5,
       title: 'Notice Period & Renewal',
       body:
-          'Termination requires $noticeMonths month(s) (${tpl.noticeDays} days) prior written notice on Rentley. ${tpl.renewalByMutualAgreement ? 'Lease renewal is available by mutual agreement.' : 'Extension requires a fresh agreement.'}',
+          'Termination requires $noticeLabel prior written notice on Rentley. ${tpl.renewalByMutualAgreement ? 'Lease renewal is available by mutual agreement.' : 'Extension requires a fresh agreement.'}',
     ),
-    if (prop.houseRules.trim().isNotEmpty)
+    if (effectiveRules.isNotEmpty)
       LeaseClause(
         number: 6,
         title: 'Owner House Rules',
-        body: prop.houseRules.trim(),
+        body: effectiveRules,
       ),
   ];
 
@@ -363,9 +400,10 @@ LeaseReviewData leaseReviewFromFirestoreMap(
     agreedMonthlyRent: tpl.monthlyRent.toDouble(),
     securityDeposit: tpl.securityDeposit.toDouble(),
     depositNote: 'Refundable Security Deposit',
-    tenancyDuration: '${tpl.leaseDurationMonths} Months',
+    tenancyDuration:
+        '${tpl.leaseDurationMonths} ${tpl.leaseDurationMonths == 1 ? 'Month' : 'Months'}',
     tenancyPeriod: 'Starts on agreed move-in date',
-    rentPaymentWindow: '1st to 5th',
+    rentPaymentWindow: tpl.paymentWindow,
     rentPaymentNote: tpl.paymentMethod,
     deedTitle: 'RESIDENTIAL TENANCY AGREEMENT DEED',
     deedSubtitle:

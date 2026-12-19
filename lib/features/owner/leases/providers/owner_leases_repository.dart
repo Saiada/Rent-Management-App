@@ -1,10 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../../core/constants/demo_account.dart';
 import '../../../../core/constants/validators.dart';
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/routing/app_router.dart';
+import '../../../../core/services/cross_user_notification_service.dart';
 import '../../../../core/services/lease_firestore_mapper.dart';
 
 abstract class OwnerLeasesRepository {
@@ -17,6 +20,7 @@ abstract class OwnerLeasesRepository {
     required OwnerApplicationItem app,
     required String ownerId,
     required String ownerName,
+    String ownerPhone = '',
   });
 
   Future<void> rejectApplication(String applicationId);
@@ -26,9 +30,29 @@ abstract class OwnerLeasesRepository {
     required int proposedRent,
     required String note,
     required String ownerName,
+    String? ownerPhone,
   });
 
+  Future<void> sendOwnerMessage({
+    required String applicationId,
+    required String message,
+    int? proposedRent,
+    required String ownerName,
+    String? ownerPhone,
+  }) async {}
+
   Future<void> markNidReviewed(String applicationId);
+
+  Future<void> acceptVacateNotice({
+    required String agreementId,
+    DateTime? updatedEndDate,
+  }) async {}
+
+  Future<void> completeLeaseHandover({
+    required String agreementId,
+    required String propertyId,
+    required String tenantId,
+  }) async {}
 }
 
 class MockOwnerLeasesRepository implements OwnerLeasesRepository {
@@ -188,6 +212,7 @@ class MockOwnerLeasesRepository implements OwnerLeasesRepository {
     required OwnerApplicationItem app,
     required String ownerId,
     required String ownerName,
+    String ownerPhone = '',
   }) async =>
       null;
 
@@ -200,25 +225,60 @@ class MockOwnerLeasesRepository implements OwnerLeasesRepository {
     required int proposedRent,
     required String note,
     required String ownerName,
+    String? ownerPhone,
+  }) async {}
+
+  @override
+  Future<void> sendOwnerMessage({
+    required String applicationId,
+    required String message,
+    int? proposedRent,
+    required String ownerName,
+    String? ownerPhone,
   }) async {}
 
   @override
   Future<void> markNidReviewed(String applicationId) async {}
+
+  @override
+  Future<void> acceptVacateNotice({
+    required String agreementId,
+    DateTime? updatedEndDate,
+  }) async {}
+
+  @override
+  Future<void> completeLeaseHandover({
+    required String agreementId,
+    required String propertyId,
+    required String tenantId,
+  }) async {}
 }
 
 // NEW UPDATE (Mini Phase 3.3 - Live Firestore Owner Leases, Counter-Offers & One Active Lease Enforcement)
 class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
   final FirebaseFirestore? _firestoreOverride;
+  final FirebaseAuth? _authOverride;
   final MockOwnerLeasesRepository _demoFallback;
 
   FirebaseOwnerLeasesRepository({
     FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
     MockOwnerLeasesRepository? demoFallback,
   })  : _firestoreOverride = firestore,
+        _authOverride = auth,
         _demoFallback = demoFallback ?? MockOwnerLeasesRepository();
 
   FirebaseFirestore get _firestore =>
       _firestoreOverride ?? FirebaseFirestore.instance;
+
+  String _resolveOwnerUid(String fallbackOwnerId) {
+    if (_firestoreOverride != null) return fallbackOwnerId;
+    final liveUid = (_authOverride ?? FirebaseAuth.instance).currentUser?.uid;
+    if (liveUid == null || liveUid.trim().isEmpty) {
+      throw Exception('Your session expired. Please sign out and sign in again.');
+    }
+    return liveUid;
+  }
 
   @override
   Future<OwnerLeasesWorkspace> getWorkspace({
@@ -231,11 +291,12 @@ class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
         ownerEmail: ownerEmail,
       );
     }
-    if (ownerId.trim().isEmpty) return const OwnerLeasesWorkspace();
+    final effectiveOwnerId = _resolveOwnerUid(ownerId);
+    if (effectiveOwnerId.trim().isEmpty) return const OwnerLeasesWorkspace();
 
     final agreementsSnap = await _firestore
         .collection('agreements')
-        .where('ownerId', isEqualTo: ownerId)
+        .where('ownerId', isEqualTo: effectiveOwnerId)
         .get();
     final activeLeases = agreementsSnap.docs
         .where((d) => (d.data()['status'] as String? ?? 'active') == 'active')
@@ -244,12 +305,13 @@ class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
 
     final appsSnap = await _firestore
         .collection('applications')
-        .where('ownerId', isEqualTo: ownerId)
+        .where('ownerId', isEqualTo: effectiveOwnerId)
         .get();
     final applications = appsSnap.docs
         .where((d) => d.data()['status'] != 'cancelled')
         .map((d) => ownerApplicationFromFirestoreMap(d.id, d.data()))
-        .toList();
+        .toList()
+      ..sort((a, b) => b.createdAtMillis.compareTo(a.createdAtMillis));
 
     return OwnerLeasesWorkspace(
       activeLeases: activeLeases,
@@ -262,31 +324,32 @@ class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
     required OwnerApplicationItem app,
     required String ownerId,
     required String ownerName,
+    String ownerPhone = '',
   }) async {
-    final partyError =
-        validateDistinctParties(ownerId: ownerId, tenantId: app.tenantId);
+    final effectiveOwnerId = _resolveOwnerUid(ownerId);
+    final partyError = validateDistinctParties(
+      ownerId: effectiveOwnerId,
+      tenantId: app.tenantId,
+    );
     if (partyError != null) return partyError;
 
     if (!app.canActivateNow) {
       return 'Cannot approve yet: ${app.tenantName} is on an active lease until ${app.currentLeaseEndLabel ?? 'end date'} and has not submitted 2-month vacate notice.';
     }
 
-    // Live check against Tenant's active agreements in Firestore.
+    // Live One Active Lease check against Tenant's users/{tenantId} occupancy flags
+    // (safe under Firestore security rules that restrict agreements to participants).
     if (app.tenantId.trim().isNotEmpty) {
-      final tenantAgreements = await _firestore
-          .collection('agreements')
-          .where('tenantId', isEqualTo: app.tenantId)
-          .get();
-      for (final doc in tenantAgreements.docs) {
-        final data = doc.data();
-        if ((data['status'] as String? ?? 'active') == 'active') {
-          final ruleErr = validateOneActiveLeaseRule(
-            hasActiveLease: true,
-            vacateNoticeSubmitted: data['vacateNoticeSubmitted'] == true,
-            activeLeaseTitle: data['propertyTitle'] as String?,
-          );
-          if (ruleErr != null) return ruleErr;
-        }
+      final tenantSnap =
+          await _firestore.collection('users').doc(app.tenantId).get();
+      final tenantData = tenantSnap.data();
+      if (tenantData != null && tenantData['hasActiveLease'] == true) {
+        final ruleErr = validateOneActiveLeaseRule(
+          hasActiveLease: true,
+          vacateNoticeSubmitted: tenantData['vacateNoticeSubmitted'] == true,
+          activeLeaseTitle: tenantData['activeLeaseTitle'] as String?,
+        );
+        if (ruleErr != null) return ruleErr;
       }
     }
 
@@ -297,78 +360,54 @@ class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
       return 'This property already has an active lease.';
     }
 
-    final tpl = pData?['leaseTemplate'] as Map<String, dynamic>?;
-    final agreedRent = app.proposedRent ?? app.monthlyRent;
-    final securityDeposit = (tpl?['securityDeposit'] as num?)?.toInt() ??
-        (pData?['securityDeposit'] as num?)?.toInt() ??
-        agreedRent * 2;
-    final serviceCharge = (tpl?['serviceCharge'] as num?)?.toInt() ??
-        (pData?['serviceCharge'] as num?)?.toInt() ??
-        2000;
-    final paymentMethod =
-        tpl?['paymentMethod'] as String? ?? 'bKash / Bank Transfer';
-    final noticeDays = (tpl?['noticeDays'] as num?)?.toInt() ?? 60;
-    final durationMonths =
-        (tpl?['leaseDurationMonths'] as num?)?.toInt() ?? 12;
-    final address = pData?['address'] as String? ?? 'Dhaka';
-    final ownerRating = (pData?['ownerRating'] as num?)?.toDouble() ?? 4.9;
-
-    final now = DateTime.now();
-    final agreementPayload = agreementToFirestoreMap(
-      agreementId: 'lease-${app.propertyId}',
-      propertyId: app.propertyId,
-      propertyTitle: '${app.propertyTitle} ${app.unitLabel}'.trim(),
-      address: address,
-      ownerId: ownerId,
-      ownerName: ownerName,
-      ownerRating: ownerRating,
-      tenantId: app.tenantId,
-      tenantName: app.tenantName,
-      tenantOccupation: app.tenantOccupation,
-      tenantPhone: app.tenantPhone,
-      tenantEmail: app.tenantEmail,
-      tenantNid: app.nidNumber,
-      monthlyRent: agreedRent,
-      securityDeposit: securityDeposit,
-      serviceCharge: serviceCharge,
-      startDate: now,
-      endDate: DateTime(now.year, now.month + durationMonths, now.day),
-      paymentMethod: paymentMethod,
-      noticeDays: noticeDays,
-    );
-
-    await _firestore.collection('applications').doc(app.id).set({
-      'status': OwnerApplicationStatus.approved.name,
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-
-    await _firestore
-        .collection('agreements')
-        .doc('lease-${app.propertyId}')
-        .set({
-      ...agreementPayload,
-      'createdAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-
-    if (propSnap.exists) {
-      await propRef.set({
-        'occupied': true,
-        'status': 'occupied',
-        'tenantName': app.tenantName,
-        'statusNote': 'Active Lease',
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+    var effectiveOwnerPhone = ownerPhone.trim();
+    if (effectiveOwnerPhone.isEmpty) {
+      try {
+        final ownerSnap =
+            await _firestore.collection('users').doc(effectiveOwnerId).get();
+        effectiveOwnerPhone =
+            (ownerSnap.data()?['phone'] as String? ?? '').trim();
+      } catch (_) {}
     }
+
+    // Two-step activation: mark application as ownerApproved so Tenant can confirm & activate
+    await _firestore.collection('applications').doc(app.id).set({
+      'status': OwnerApplicationStatus.ownerApproved.name,
+      if (effectiveOwnerPhone.isNotEmpty) 'ownerPhone': effectiveOwnerPhone,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    await CrossUserNotificationService.notifyUser(
+      recipientUid: app.tenantId,
+      title: 'Owner Approved Your Lease',
+      body:
+          '$ownerName approved your lease for ${app.propertyTitle} ${app.unitLabel}. Tap to confirm & activate!',
+      route: AppRoutes.history,
+      historyTab: 2,
+      firestore: _firestore,
+    );
     return null;
   }
 
   @override
   Future<void> rejectApplication(String applicationId) async {
-    await _firestore.collection('applications').doc(applicationId).set({
+    final docRef = _firestore.collection('applications').doc(applicationId);
+    final snap = await docRef.get();
+    await docRef.set({
       'status': OwnerApplicationStatus.rejected.name,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+
+    final tenantId = snap.data()?['tenantId'] as String? ?? '';
+    final propTitle = snap.data()?['propertyTitle'] as String? ?? 'the property';
+    await CrossUserNotificationService.notifyUser(
+      recipientUid: tenantId,
+      title: 'Lease Application Updated',
+      body: 'Your request for $propTitle was declined by the owner.',
+      route: AppRoutes.history,
+      historyTab: 2,
+      firestore: _firestore,
+    );
   }
 
   @override
@@ -377,6 +416,7 @@ class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
     required int proposedRent,
     required String note,
     required String ownerName,
+    String? ownerPhone,
   }) async {
     final docRef = _firestore.collection('applications').doc(applicationId);
     final snap = await docRef.get();
@@ -394,15 +434,91 @@ class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
       ),
     );
 
+    final trimmedPhone = (ownerPhone ?? '').trim();
     await docRef.set({
       'status': 'counterOffer',
       'proposedRent': proposedRent,
       'counterOfferRent': proposedRent,
       'counterOfferNote': 'Owner counter-offer: $note',
       'negotiationNote': 'Owner counter-offer: $note',
+      if (trimmedPhone.isNotEmpty) 'ownerPhone': trimmedPhone,
       'messages': existingMsgs,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+
+    final tenantId = snap.data()?['tenantId'] as String? ?? '';
+    final propTitle = snap.data()?['propertyTitle'] as String? ?? 'your lease';
+    await CrossUserNotificationService.notifyUser(
+      recipientUid: tenantId,
+      title: 'Owner Sent a Counter-Offer',
+      body: '$ownerName proposed ৳$proposedRent/mo for $propTitle: "$note"',
+      route: AppRoutes.history,
+      historyTab: 2,
+      firestore: _firestore,
+    );
+  }
+
+  @override
+  Future<void> sendOwnerMessage({
+    required String applicationId,
+    required String message,
+    int? proposedRent,
+    required String ownerName,
+    String? ownerPhone,
+  }) async {
+    final docRef = _firestore.collection('applications').doc(applicationId);
+    final snap = await docRef.get();
+    final data = snap.data();
+    final existingMsgs =
+        List<dynamic>.from(data?['messages'] as List<dynamic>? ?? []);
+    existingMsgs.add(
+      messageToMap(
+        LeaseNegotiationMessage(
+          senderRole: 'owner',
+          senderName: ownerName,
+          message: message,
+          proposedRent: proposedRent,
+          timestampLabel: 'Just now',
+        ),
+      ),
+    );
+
+    final trimmedPhone = (ownerPhone ?? '').trim();
+    final currentStatus = data?['status'] as String? ?? 'pending';
+    final nextStatus = proposedRent != null
+        ? 'counterOffer'
+        : (currentStatus == 'pending' ? 'negotiating' : currentStatus);
+
+    await docRef.set({
+      'status': nextStatus,
+      if (proposedRent != null) ...{
+        'proposedRent': proposedRent,
+        'counterOfferRent': proposedRent,
+        'counterOfferNote': 'Owner counter-offer: $message',
+        'negotiationNote': 'Owner counter-offer: $message',
+      } else
+        'negotiationNote': message,
+      if (trimmedPhone.isNotEmpty) 'ownerPhone': trimmedPhone,
+      'messages': existingMsgs,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    final tenantId = data?['tenantId'] as String? ?? '';
+    final propTitle = data?['propertyTitle'] as String? ?? 'your lease';
+    if (tenantId.isNotEmpty) {
+      await CrossUserNotificationService.notifyUser(
+        recipientUid: tenantId,
+        title: proposedRent != null
+            ? 'Owner Sent a Counter-Offer'
+            : 'New Message from Owner',
+        body: proposedRent != null
+            ? '$ownerName proposed ৳$proposedRent/mo for $propTitle: "$message"'
+            : '$ownerName messaged on $propTitle: "$message"',
+        route: AppRoutes.history,
+        historyTab: 2,
+        firestore: _firestore,
+      );
+    }
   }
 
   @override
@@ -411,5 +527,126 @@ class FirebaseOwnerLeasesRepository implements OwnerLeasesRepository {
       'nidReviewed': true,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> acceptVacateNotice({
+    required String agreementId,
+    DateTime? updatedEndDate,
+  }) async {
+    final docRef = _firestore.collection('agreements').doc(agreementId);
+    final snap = await docRef.get();
+    await docRef.set({
+      'vacateNoticeSubmitted': true,
+      'vacateAcceptedByOwner': true,
+      if (updatedEndDate != null)
+        'endDateMillis': updatedEndDate.millisecondsSinceEpoch,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    final tenantId = snap.data()?['tenantId'] as String? ?? '';
+    final propTitle =
+        snap.data()?['propertyTitle'] as String? ?? 'your active lease';
+    if (tenantId.trim().isNotEmpty) {
+      await CrossUserNotificationService.notifyUser(
+        recipientUid: tenantId,
+        title: 'Vacate Notice Accepted',
+        body: updatedEndDate != null
+            ? 'Your vacate notice for $propTitle was accepted (move-out updated to ${updatedEndDate.day}/${updatedEndDate.month}/${updatedEndDate.year}).'
+            : 'The owner acknowledged and accepted your vacate notice for $propTitle.',
+        route: AppRoutes.history,
+        historyTab: 0,
+        firestore: _firestore,
+      );
+    }
+  }
+
+  @override
+  Future<void> completeLeaseHandover({
+    required String agreementId,
+    required String propertyId,
+    required String tenantId,
+  }) async {
+    final agrRef = _firestore.collection('agreements').doc(agreementId);
+    final agrSnap = await agrRef.get();
+    final propTitle =
+        agrSnap.data()?['propertyTitle'] as String? ?? 'your lease';
+    await agrRef.set({
+      'status': 'completed',
+      'depositReturned': true,
+      'vacateAcceptedByOwner': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    if (propertyId.trim().isNotEmpty) {
+      await _firestore.collection('properties').doc(propertyId).set({
+        'occupied': false,
+        'status': 'vacant',
+        'tenantName': null,
+        'statusNote': 'Ready to Share',
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
+
+    // Mark matching approved application as 'completed' so deal history stays clear
+    final appIdFromAgreement = agreementId.startsWith('lease-')
+        ? agreementId.substring('lease-'.length)
+        : '';
+    var markedApp = false;
+    if (appIdFromAgreement.isNotEmpty) {
+      try {
+        final appRef =
+            _firestore.collection('applications').doc(appIdFromAgreement);
+        final appSnap = await appRef.get();
+        if (appSnap.exists) {
+          await appRef.set({
+            'status': OwnerApplicationStatus.completed.name,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+          markedApp = true;
+        }
+      } catch (_) {}
+    }
+    if (!markedApp && propertyId.trim().isNotEmpty && tenantId.trim().isNotEmpty) {
+      try {
+        final ownerUid = _resolveOwnerUid('');
+        final appsSnap = await _firestore
+            .collection('applications')
+            .where('ownerId', isEqualTo: ownerUid)
+            .get();
+        for (final doc in appsSnap.docs) {
+          final d = doc.data();
+          if (d['propertyId'] == propertyId &&
+              d['tenantId'] == tenantId &&
+              d['status'] == 'approved') {
+            await doc.reference.set({
+              'status': OwnerApplicationStatus.completed.name,
+              'updatedAt': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (tenantId.trim().isNotEmpty) {
+      try {
+        await _firestore.collection('users').doc(tenantId).set({
+          'hasActiveLease': false,
+          'activeLeaseTitle': null,
+          'vacateNoticeSubmitted': false,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (_) {}
+
+      await CrossUserNotificationService.notifyUser(
+        recipientUid: tenantId,
+        title: 'Lease Handover Completed',
+        body:
+            'Your lease for $propTitle has been marked completed and moved to Past Tenancies.',
+        route: AppRoutes.history,
+        historyTab: 0,
+        firestore: _firestore,
+      );
+    }
   }
 }

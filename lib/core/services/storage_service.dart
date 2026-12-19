@@ -72,6 +72,8 @@ class FirestoreBlobStorageService {
         .get();
     final raw = snap.data()?['data'];
     if (raw is Blob) return raw.bytes;
+    if (raw is Uint8List) return raw;
+    if (raw is List<int>) return Uint8List.fromList(raw);
     return null;
   }
 

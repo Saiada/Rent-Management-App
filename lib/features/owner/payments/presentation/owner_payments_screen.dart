@@ -1,12 +1,19 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 
 import '../../../../core/constants/formatters.dart';
 import '../../../../core/models/owner_workspace_models.dart';
+import '../../../../core/services/image_compressor.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/empty_view.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
+import '../../../../core/widgets/payment_proof_dialog.dart';
+import '../../leases/providers/owner_leases_providers.dart';
 import '../../widgets/owner_app_bar.dart';
 import '../providers/owner_payments_providers.dart';
 
@@ -57,10 +64,60 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
   }
 
   Future<void> _viewProof(OwnerPaymentItem item) async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => _PaymentProofPreviewDialog(item: item),
+    await PaymentProofDialog.show(
+      context,
+      title: item.isDepositReturn
+          ? 'Uploaded Deposit Return Slip'
+          : 'Uploaded Payment Proof',
+      proofBlobId: item.proofBlobId,
+      proofDescription: item.proofDescription,
+      reference: item.reference,
+      method: item.method,
+      propertyLabel:
+          '${item.propertyTitle}${item.unitLabel.isNotEmpty ? ' (${item.unitLabel})' : ''}',
+      counterpartyLabel: 'Tenant',
+      counterpartyValue: item.tenantName,
+      typeOrMonth: item.rentMonth,
+      amount: item.amount,
+      submittedAt: item.submittedAt,
     );
+  }
+
+  Future<void> _openDepositReturnSheet(
+    List<OwnerActiveLease> activeLeases,
+  ) async {
+    if (activeLeases.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+                'No active lease available for returning a security deposit.'),
+          ),
+        );
+      return;
+    }
+    final submitted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _ReturnDepositSheet(activeLeases: activeLeases),
+    );
+    if (submitted == true && mounted) {
+      setState(() => _selectedStatus = OwnerPaymentStatus.pending);
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Deposit return slip uploaded & sent to tenant for confirmation.',
+            ),
+          ),
+        );
+    }
   }
 
   Future<void> _rejectPayment(OwnerPaymentItem item) async {
@@ -86,6 +143,8 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(ownerPaymentsProvider);
+    final activeLeases =
+        ref.watch(ownerLeasesProvider).valueOrNull?.activeLeases ?? const [];
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -98,9 +157,14 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
           onRetry: () => ref.read(ownerPaymentsProvider.notifier).refresh(),
         ),
         data: (payments) {
-          final pendingList = payments
-              .where((p) => p.status == OwnerPaymentStatus.pending)
+          final incomingPending = payments
+              .where((p) =>
+                  !p.isDepositReturn &&
+                  p.status == OwnerPaymentStatus.pending)
               .toList();
+          final pendingCount = payments
+              .where((p) => p.status == OwnerPaymentStatus.pending)
+              .length;
           final confirmedCount = payments
               .where((p) => p.status == OwnerPaymentStatus.confirmed)
               .length;
@@ -108,7 +172,7 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
               .where((p) => p.status == OwnerPaymentStatus.rejected)
               .length;
           final pendingTotal =
-              pendingList.fold<int>(0, (sum, p) => sum + p.amount);
+              incomingPending.fold<int>(0, (sum, p) => sum + p.amount);
           final visible =
               payments.where((p) => p.status == _selectedStatus).toList();
 
@@ -159,13 +223,27 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
                         ),
                       ),
                       Text(
-                        '${pendingList.length} pending',
+                        '${incomingPending.length} pending',
                         style: const TextStyle(
                           color: AppColors.lightBlue,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.navy,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () => _openDepositReturnSheet(activeLeases),
+                    icon: const Icon(Icons.assignment_return_outlined, size: 18),
+                    label: const Text('Return Security Deposit & Upload Slip'),
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -176,7 +254,7 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
                       for (final entry in [
                         (
                           OwnerPaymentStatus.pending,
-                          'Pending (${pendingList.length})'
+                          'Pending ($pendingCount)'
                         ),
                         (
                           OwnerPaymentStatus.confirmed,
@@ -219,7 +297,9 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '${p.propertyTitle} • ${p.unitLabel}',
+                                      p.unitLabel.isNotEmpty
+                                          ? '${p.propertyTitle} • ${p.unitLabel}'
+                                          : p.propertyTitle,
                                       style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 16,
@@ -232,11 +312,75 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 16,
-                                      color: scheme.primary,
+                                      color: p.isDepositReturn
+                                          ? AppColors.amberAccent
+                                          : scheme.primary,
                                     ),
                                   ),
                                 ],
                               ),
+                              if (p.isDepositReturn) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.navy
+                                            .withValues(alpha: 0.1),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Text(
+                                        'Deposit Return (To Tenant)',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.navy,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: (p.status ==
+                                                    OwnerPaymentStatus.confirmed
+                                                ? AppColors.greenAccent
+                                                : p.status ==
+                                                        OwnerPaymentStatus
+                                                            .rejected
+                                                    ? AppColors.redAccent
+                                                    : Colors.orange)
+                                            .withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        p.status == OwnerPaymentStatus.confirmed
+                                            ? 'Confirmed by Tenant ✓'
+                                            : p.status ==
+                                                    OwnerPaymentStatus.rejected
+                                                ? 'Disputed by Tenant'
+                                                : 'Awaiting Tenant Confirmation',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: p.status ==
+                                                  OwnerPaymentStatus.confirmed
+                                              ? AppColors.greenAccent
+                                              : p.status ==
+                                                      OwnerPaymentStatus
+                                                          .rejected
+                                                  ? AppColors.redAccent
+                                                  : Colors.orange.shade800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                               const SizedBox(height: 4),
                               Text(
                                 '${p.tenantName} • ${p.rentMonth} • ${p.method}',
@@ -308,7 +452,8 @@ class _OwnerPaymentsScreenState extends ConsumerState<OwnerPaymentsScreen> {
                                   ),
                                 ),
                               ],
-                              if (p.status == OwnerPaymentStatus.pending) ...[
+                              if (!p.isDepositReturn &&
+                                  p.status == OwnerPaymentStatus.pending) ...[
                                 const SizedBox(height: 12),
                                 Row(
                                   children: [
@@ -417,88 +562,269 @@ class _RejectPaymentDialogState extends State<_RejectPaymentDialog> {
   }
 }
 
-class _PaymentProofPreviewDialog extends StatelessWidget {
-  final OwnerPaymentItem item;
-  const _PaymentProofPreviewDialog({required this.item});
+class _ReturnDepositSheet extends ConsumerStatefulWidget {
+  final List<OwnerActiveLease> activeLeases;
+  const _ReturnDepositSheet({required this.activeLeases});
+
+  @override
+  ConsumerState<_ReturnDepositSheet> createState() =>
+      _ReturnDepositSheetState();
+}
+
+class _ReturnDepositSheetState extends ConsumerState<_ReturnDepositSheet> {
+  late OwnerActiveLease _selectedLease;
+  late TextEditingController _amountCtrl;
+  final _refCtrl = TextEditingController();
+  final _picker = ImagePicker();
+  String _method = 'bKash / Nagad';
+  String? _attachmentName;
+  Uint8List? _attachmentBytes;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedLease = widget.activeLeases.first;
+    _amountCtrl =
+        TextEditingController(text: '${_selectedLease.securityDeposit}');
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _refCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pick(ImageSource source) async {
+    try {
+      final file = await _picker.pickImage(
+        source: source,
+        imageQuality: 55,
+        maxWidth: 1200,
+      );
+      if (file == null) return;
+      final raw = await file.readAsBytes();
+      final compressed = await ImageCompressor.compressToLimit(raw);
+      if (!mounted) return;
+      setState(() {
+        _attachmentName = file.name;
+        _attachmentBytes = compressed;
+        _error = null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not pick slip image.');
+    }
+  }
+
+  Future<void> _submit() async {
+    final amount = int.tryParse(_amountCtrl.text.trim()) ?? 0;
+    if (amount <= 0) {
+      setState(() => _error = 'Enter a valid refund amount.');
+      return;
+    }
+    if (_attachmentName == null ||
+        _attachmentBytes == null ||
+        _attachmentBytes!.isEmpty) {
+      setState(() => _error = 'Please upload the deposit return slip photo.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await ref.read(ownerPaymentsProvider.notifier).submitDepositReturn(
+            lease: _selectedLease,
+            amount: amount,
+            method: _method,
+            paidAtLabel: DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now()),
+            reference: _refCtrl.text.trim(),
+            attachmentName: _attachmentName!,
+            attachmentBytes: _attachmentBytes,
+          );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Failed to upload deposit return: $e';
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: const Text('Uploaded Payment Proof'),
-      content: SingleChildScrollView(
+    final bottom = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(18, 16, 18, 18 + bottom),
+      child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-              decoration: BoxDecoration(
-                color: AppColors.navy.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: AppColors.lightBlue.withValues(alpha: 0.4),
-                ),
-              ),
-              child: Column(
-                children: [
-                  Icon(
-                    item.method.toLowerCase().contains('cash')
-                        ? Icons.receipt_long_outlined
-                        : Icons.photo_library_outlined,
-                    size: 46,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    item.proofDescription,
-                    textAlign: TextAlign.center,
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Return Security Deposit',
                     style: TextStyle(
+                      fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: scheme.onSurface,
+                      color: AppColors.navy,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Ref: ${item.reference}',
-                    style: TextStyle(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context, false),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<OwnerActiveLease>(
+              initialValue: _selectedLease,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Active Lease & Tenant',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final l in widget.activeLeases)
+                  DropdownMenuItem(
+                    value: l,
+                    child: Text(
+                      '${l.propertyTitle} — ${l.tenantName}',
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Live compressed slip image loads from Firestore Blob storage in Phase 3/4.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: 11.5,
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _selectedLease = v;
+                  _amountCtrl.text = '${v.securityDeposit}';
+                });
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _amountCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Deposit Refund Amount (BDT)',
+                prefixText: '৳ ',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: _method,
+              decoration: const InputDecoration(
+                labelText: 'Refund Method',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(
+                    value: 'bKash / Nagad', child: Text('bKash / Nagad')),
+                DropdownMenuItem(
+                    value: 'Bank Transfer', child: Text('Bank Transfer')),
+                DropdownMenuItem(
+                    value: 'Cash Handover', child: Text('Cash Handover')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _method = v);
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _refCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Transaction ID / Reference (Optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pick(ImageSource.camera),
+                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                    label: const Text('Camera'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pick(ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: const Text('Gallery'),
+                  ),
+                ),
+              ],
+            ),
+            if (_attachmentName != null) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  if (_attachmentBytes != null && _attachmentBytes!.isNotEmpty)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.memory(
+                        _attachmentBytes!,
+                        width: 48,
+                        height: 48,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '$_attachmentName (${((_attachmentBytes?.length ?? 0) / 1024).toStringAsFixed(0)} KB)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
               ),
-            ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(color: AppColors.redAccent, fontSize: 12),
+              ),
+            ],
             const SizedBox(height: 14),
-            Text(
-              'Property: ${item.propertyTitle} (${item.unitLabel})\nTenant: ${item.tenantName}\nMonth: ${item.rentMonth}\nAmount: ${formatBdt(item.amount)}\nSubmitted: ${item.submittedAt}',
-              style: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 12.5,
-                height: 1.45,
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.navy,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                onPressed: _submitting ? null : _submit,
+                child: _submitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Upload Slip & Send for Tenant Confirmation'),
               ),
             ),
           ],
         ),
       ),
-      actions: [
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: AppColors.navy),
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/formatters.dart';
@@ -8,7 +9,9 @@ import '../../../../core/models/owner_workspace_models.dart';
 import '../../../../core/theme/colors.dart';
 import '../../../../core/widgets/empty_view.dart';
 import '../../../../core/widgets/error_view.dart';
+import '../../../../core/widgets/lease_communication_sheet.dart';
 import '../../../../core/widgets/loading_view.dart';
+import '../../../auth/providers/auth_providers.dart';
 import '../../../ratings/presentation/rate_user_sheet.dart';
 import '../../../ratings/providers/ratings_providers.dart';
 import '../../tenant_search/presentation/owner_tenant_profile_screen.dart';
@@ -33,9 +36,12 @@ class OwnerLeasesScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tab = ref.watch(ownerLeasesTabProvider);
     final state = ref.watch(ownerLeasesProvider);
+    final currentOwnerId = ref.watch(authStateProvider).value?.user?.id ?? '';
     final ownerRatings = ref
         .watch(ratingsListProvider)
-        .where((r) => r.fromRole == AccountType.propertyOwner)
+        .where((r) =>
+            r.fromRole == AccountType.propertyOwner &&
+            (currentOwnerId.isEmpty || r.fromUid == currentOwnerId))
         .toList();
     final scheme = Theme.of(context).colorScheme;
 
@@ -48,14 +54,11 @@ class OwnerLeasesScreen extends ConsumerWidget {
           message: err.toString(),
           onRetry: () => ref.read(ownerLeasesProvider.notifier).refresh(),
         ),
-        data: (workspace) => RefreshIndicator(
-          color: AppColors.navy,
-          onRefresh: () => ref.read(ownerLeasesProvider.notifier).refresh(),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(16),
-            children: [
-              _SubTabSwitch(
+        data: (workspace) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: _SubTabSwitch(
                 selected: tab,
                 activeCount: workspace.activeLeases.length,
                 appCount: workspace.applications.length,
@@ -63,28 +66,42 @@ class OwnerLeasesScreen extends ConsumerWidget {
                 onChanged: (i) =>
                     ref.read(ownerLeasesTabProvider.notifier).state = i,
               ),
-              const SizedBox(height: 16),
-              if (tab == 0)
-                _ActiveLeasesTab(
-                  leases: workspace.activeLeases,
-                  ownerRatings: ownerRatings,
-                  maskNid: _maskNid,
-                  fmtDate: _fmtDate,
-                )
-              else if (tab == 1)
-                _ApplicationsTab(
-                  applications: workspace.applications,
-                  maskNid: _maskNid,
-                  scheme: scheme,
-                )
-              else
-                _TemplatesTab(
-                  templates: workspace.templates,
-                  activePropertyIds:
-                      workspace.activeLeases.map((l) => l.propertyId).toSet(),
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                color: AppColors.navy,
+                onRefresh: () =>
+                    ref.read(ownerLeasesProvider.notifier).refresh(),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  children: [
+                    if (tab == 0)
+                      _ActiveLeasesTab(
+                        leases: workspace.activeLeases,
+                        applications: workspace.applications,
+                        ownerRatings: ownerRatings,
+                        maskNid: _maskNid,
+                        fmtDate: _fmtDate,
+                      )
+                    else if (tab == 1)
+                      _ApplicationsTab(
+                        applications: workspace.applications,
+                        maskNid: _maskNid,
+                        scheme: scheme,
+                      )
+                    else
+                      _TemplatesTab(
+                        templates: workspace.templates,
+                        activePropertyIds: workspace.activeLeases
+                            .map((l) => l.propertyId)
+                            .toSet(),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -158,12 +175,14 @@ class _SubTabSwitch extends StatelessWidget {
 
 class _ActiveLeasesTab extends ConsumerWidget {
   final List<OwnerActiveLease> leases;
+  final List<OwnerApplicationItem> applications;
   final List<dynamic> ownerRatings;
   final String Function(String) maskNid;
   final String Function(DateTime) fmtDate;
 
   const _ActiveLeasesTab({
     required this.leases,
+    required this.applications,
     required this.ownerRatings,
     required this.maskNid,
     required this.fmtDate,
@@ -210,7 +229,7 @@ class _ActiveLeasesTab extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Tenant: ${lease.tenantName} • ${formatBdt(lease.monthlyRent)}/mo',
+                      'Tenant: ${lease.tenantName} • Rent ${formatBdt(lease.monthlyRent)} + Service ${formatBdt(lease.serviceCharge)} = ${formatBdt(lease.monthlyRent + lease.serviceCharge)}/mo',
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 4),
@@ -221,14 +240,207 @@ class _ActiveLeasesTab extends ConsumerWidget {
                         fontSize: 12,
                       ),
                     ),
+                    if (lease.tenantPhone.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.phone_outlined,
+                            size: 14,
+                            color: AppColors.greenAccent,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Tenant Phone: ${lease.tenantPhone}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: scheme.onSurface,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Copy Phone',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 26,
+                              minHeight: 26,
+                            ),
+                            icon: Icon(
+                              Icons.copy_rounded,
+                              size: 14,
+                              color: scheme.primary,
+                            ),
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: lease.tenantPhone),
+                              ).catchError((_) {});
+                              ScaffoldMessenger.of(context)
+                                ..clearSnackBars()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Phone number copied.'),
+                                  ),
+                                );
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 4),
                     Text(
-                      'Deposit: ${formatBdt(lease.securityDeposit)} • Service Charge: ${formatBdt(lease.serviceCharge)}',
+                      'Deposit: ${formatBdt(lease.securityDeposit)} • Notice: ${lease.noticeDays} days',
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 12,
                       ),
                     ),
+                    if (lease.vacateNoticeSubmitted) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: (lease.vacateAcceptedByOwner
+                                  ? AppColors.greenAccent
+                                  : Colors.orange)
+                              .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              lease.vacateAcceptedByOwner
+                                  ? 'Vacate Notice Accepted ✓ (Move-out: ${fmtDate(lease.endDate)})'
+                                  : 'Tenant Submitted 2-Month Vacate Notice • Proposed Move-out: ${fmtDate(lease.endDate)}',
+                              style: TextStyle(
+                                color: lease.vacateAcceptedByOwner
+                                    ? AppColors.greenAccent
+                                    : Colors.orange.shade800,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate: lease.endDate,
+                                      firstDate: DateTime.now(),
+                                      lastDate: DateTime.now()
+                                          .add(const Duration(days: 730)),
+                                    );
+                                    if (picked == null || !context.mounted) {
+                                      return;
+                                    }
+                                    await ref
+                                        .read(ownerLeasesProvider.notifier)
+                                        .acceptVacateNotice(
+                                          lease.id,
+                                          updatedEndDate: picked,
+                                        );
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Move-out updated to ${fmtDate(picked)} & vacate notice accepted.',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.edit_calendar_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Edit Move-Out Date'),
+                                ),
+                                if (!lease.vacateAcceptedByOwner)
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: AppColors.greenAccent,
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    onPressed: () async {
+                                      await ref
+                                          .read(ownerLeasesProvider.notifier)
+                                          .acceptVacateNotice(lease.id);
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                              'Vacate notice accepted & tenant notified.'),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(
+                                      Icons.check_circle_outline,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Accept Notice'),
+                                  ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.navy,
+                                  ),
+                                  onPressed: () async {
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text(
+                                            'Complete Lease Handover?'),
+                                        content: Text(
+                                          'Mark ${lease.propertyTitle} as completed, mark property vacant for re-listing, and clear ${lease.tenantName}\'s active lease?',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child:
+                                                const Text('Complete Handover'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (ok != true || !context.mounted) return;
+                                    await ref
+                                        .read(ownerLeasesProvider.notifier)
+                                        .completeLeaseHandover(lease);
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                            'Lease completed & unit marked vacant.'),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.home_work_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Complete Handover'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     Row(
                       children: [
@@ -274,12 +486,25 @@ class _ActiveLeasesTab extends ConsumerWidget {
             ),
           ),
         for (final r in ownerRatings)
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.star_rounded, color: Colors.amber),
-              title: Text('Rated Tenant • ${r.score}/5'),
-              subtitle: Text(r.comment),
-            ),
+          Builder(
+            builder: (_) {
+              final tenantName = leases
+                      .where((l) => l.tenantId == r.toUid)
+                      .map((l) => l.tenantName)
+                      .firstOrNull ??
+                  applications
+                      .where((a) => a.tenantId == r.toUid)
+                      .map((a) => a.tenantName)
+                      .firstOrNull ??
+                  'Tenant';
+              return Card(
+                child: ListTile(
+                  leading: const Icon(Icons.star_rounded, color: Colors.amber),
+                  title: Text('Rated $tenantName • ${r.score}/5'),
+                  subtitle: Text(r.comment),
+                ),
+              );
+            },
           ),
       ],
     );
@@ -303,8 +528,8 @@ class _ApplicationsTab extends ConsumerWidget {
     OwnerApplicationItem app,
   ) async {
     await ref.read(ownerLeasesProvider.notifier).markNidReviewed(app.id);
+    final profile = await loadTenantProfileForApplication(app);
     if (!context.mounted) return;
-    final profile = resolveTenantProfileFromApplication(app);
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -395,11 +620,12 @@ class _ApplicationsTab extends ConsumerWidget {
     WidgetRef ref,
     OwnerApplicationItem app,
   ) async {
-    final res = await showDialog<({int rent, String note})>(
+    final res = await showDialog<({int rent, String note, bool sharePhone})>(
       context: context,
       builder: (_) => _CounterOfferDialog(
         tenantName: app.tenantName,
         initialRent: app.proposedRent ?? app.monthlyRent,
+        initialSharePhone: app.ownerPhone.isNotEmpty,
       ),
     );
     if (res == null || !context.mounted) return;
@@ -407,10 +633,46 @@ class _ApplicationsTab extends ConsumerWidget {
           app.id,
           proposedRent: res.rent,
           note: res.note,
+          sharePhone: res.sharePhone,
         );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Counter-offer sent to ${app.tenantName}.')),
+    );
+  }
+
+  Future<void> _openMessages(
+    BuildContext context,
+    WidgetRef ref,
+    OwnerApplicationItem app,
+  ) async {
+    final ownerName =
+        ref.read(authStateProvider).value?.user?.fullName ?? 'Owner';
+    final canWrite = app.status == OwnerApplicationStatus.pending ||
+        app.status == OwnerApplicationStatus.negotiating ||
+        app.status == OwnerApplicationStatus.ownerApproved;
+    await LeaseCommunicationSheet.show(
+      context,
+      title: 'Messages • ${app.tenantName}',
+      subtitle: '${app.propertyTitle} (${app.unitLabel})',
+      currentUserRole: 'owner',
+      currentUserName: ownerName,
+      initialMessages: app.messages,
+      canWrite: canWrite,
+      initialSharePhone: app.ownerPhone.isNotEmpty,
+      sharePhoneLabel: 'Share my phone number with tenant',
+      initialProposedRent: app.proposedRent,
+      onSend: ({
+        required String message,
+        int? proposedRent,
+        required bool sharePhone,
+      }) =>
+          ref.read(ownerLeasesProvider.notifier).sendOwnerMessage(
+                app.id,
+                message: message,
+                proposedRent: proposedRent,
+                sharePhone: sharePhone,
+              ),
     );
   }
 
@@ -460,7 +722,7 @@ class _ApplicationsTab extends ConsumerWidget {
                             ],
                           ),
                         ),
-                        _appStatusChip(app.status),
+                        _appStatusChip(app),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -498,8 +760,10 @@ class _ApplicationsTab extends ConsumerWidget {
                         Expanded(
                           child: Text(
                             (app.status == OwnerApplicationStatus.approved ||
+                                    app.status ==
+                                        OwnerApplicationStatus.ownerApproved ||
                                     app.sharePhoneBeforeApproval)
-                                ? 'Phone: ${app.tenantPhone}'
+                                ? 'Phone: ${app.tenantPhone.isEmpty ? 'Not added' : app.tenantPhone}'
                                 : 'Phone: Hidden until lease approval (use Counter-Offer to message)',
                             style: TextStyle(
                               color: scheme.onSurfaceVariant,
@@ -507,6 +771,37 @@ class _ApplicationsTab extends ConsumerWidget {
                             ),
                           ),
                         ),
+                        if ((app.status == OwnerApplicationStatus.approved ||
+                                app.status ==
+                                    OwnerApplicationStatus.ownerApproved ||
+                                app.sharePhoneBeforeApproval) &&
+                            app.tenantPhone.trim().isNotEmpty)
+                          IconButton(
+                            tooltip: 'Copy Phone',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 26,
+                              minHeight: 26,
+                            ),
+                            icon: Icon(
+                              Icons.copy_rounded,
+                              size: 14,
+                              color: scheme.primary,
+                            ),
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: app.tenantPhone),
+                              ).catchError((_) {});
+                              ScaffoldMessenger.of(context)
+                                ..clearSnackBars()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Phone number copied.'),
+                                  ),
+                                );
+                            },
+                          ),
                       ],
                     ),
                     if (app.hasCurrentActiveLease) ...[
@@ -597,6 +892,14 @@ class _ApplicationsTab extends ConsumerWidget {
                           ),
                           label: const Text('View Tenant Profile'),
                         ),
+                        OutlinedButton.icon(
+                          onPressed: () => _openMessages(context, ref, app),
+                          icon: const Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            size: 16,
+                          ),
+                          label: Text('Messages (${app.messages.length})'),
+                        ),
                         if (app.status == OwnerApplicationStatus.pending ||
                             app.status == OwnerApplicationStatus.negotiating)
                           OutlinedButton(
@@ -646,12 +949,24 @@ class _ApplicationsTab extends ConsumerWidget {
     );
   }
 
-  Widget _appStatusChip(OwnerApplicationStatus status) {
-    final (label, color) = switch (status) {
+  Widget _appStatusChip(OwnerApplicationItem app) {
+    final isNegDeclined = app.status == OwnerApplicationStatus.rejected &&
+        (app.proposedRent != null ||
+            app.messages.any((m) => m.proposedRent != null) ||
+            (app.negotiationNote?.toLowerCase().contains('negotiat') ?? false));
+    final (label, color) = switch (app.status) {
       OwnerApplicationStatus.pending => ('Pending', Colors.orange),
       OwnerApplicationStatus.negotiating => ('Negotiating', AppColors.lightBlue),
+      OwnerApplicationStatus.ownerApproved => (
+          'Awaiting Tenant Confirm',
+          AppColors.lightBlue
+        ),
       OwnerApplicationStatus.approved => ('Approved', AppColors.greenAccent),
-      OwnerApplicationStatus.rejected => ('Rejected', AppColors.redAccent),
+      OwnerApplicationStatus.completed => ('Completed', AppColors.navy),
+      OwnerApplicationStatus.rejected => (
+          isNegDeclined ? 'Negotiation Declined' : 'Application Declined',
+          AppColors.redAccent
+        ),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -773,7 +1088,7 @@ class _TemplatesTab extends ConsumerWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${tpl.leaseDurationMonths} mos • ${tpl.noticeDays} days notice • ${tpl.paymentMethod}',
+                      '${tpl.leaseDurationMonths} mos • ${tpl.noticeDays} days notice • ${tpl.paymentWindow} • ${tpl.paymentMethod}',
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 12,
@@ -781,12 +1096,24 @@ class _TemplatesTab extends ConsumerWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Utilities by tenant: ${tpl.tenantPaysUtilities ? 'Yes' : 'No'} • Mutual renewal: ${tpl.renewalByMutualAgreement ? 'Yes' : 'No'}',
+                      'Preference: ${tpl.tenantPreference} • Utilities: ${tpl.tenantPaysUtilities ? 'Tenant' : 'Owner'} • Mutual renewal: ${tpl.renewalByMutualAgreement ? 'Yes' : 'No'}',
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 12,
                       ),
                     ),
+                    if (tpl.houseRules.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Rules: ${tpl.houseRules.trim()}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     if (activePropertyIds.contains(tpl.propertyId))
                       Container(
@@ -827,9 +1154,11 @@ class _TemplatesTab extends ConsumerWidget {
 class _CounterOfferDialog extends StatefulWidget {
   final String tenantName;
   final int initialRent;
+  final bool initialSharePhone;
   const _CounterOfferDialog({
     required this.tenantName,
     required this.initialRent,
+    this.initialSharePhone = false,
   });
 
   @override
@@ -839,6 +1168,7 @@ class _CounterOfferDialog extends StatefulWidget {
 class _CounterOfferDialogState extends State<_CounterOfferDialog> {
   late final TextEditingController _rentCtrl;
   final _noteCtrl = TextEditingController();
+  late bool _sharePhone = widget.initialSharePhone;
   String? _err;
 
   @override
@@ -880,6 +1210,17 @@ class _CounterOfferDialogState extends State<_CounterOfferDialog> {
               border: const OutlineInputBorder(),
             ),
           ),
+          const SizedBox(height: 6),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _sharePhone,
+            onChanged: (v) => setState(() => _sharePhone = v ?? false),
+            title: const Text(
+              'Share my phone number with tenant',
+              style: TextStyle(fontSize: 12.5),
+            ),
+          ),
         ],
       ),
       actions: [
@@ -903,6 +1244,7 @@ class _CounterOfferDialogState extends State<_CounterOfferDialog> {
               (
                 rent: int.parse(_rentCtrl.text.trim()),
                 note: _noteCtrl.text.trim(),
+                sharePhone: _sharePhone,
               ),
             );
           },
@@ -925,9 +1267,12 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
   late final TextEditingController _rentCtrl;
   late final TextEditingController _depositCtrl;
   late final TextEditingController _serviceCtrl;
+  late final TextEditingController _rulesCtrl;
   late int _durationMonths;
   late int _noticeDays;
   late String _paymentMethod;
+  late String _paymentWindow;
+  late String _tenantPreference;
   late bool _tenantPaysUtilities;
   late bool _renewalByMutualAgreement;
   String? _err;
@@ -940,9 +1285,12 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
         TextEditingController(text: '${widget.template.securityDeposit}');
     _serviceCtrl =
         TextEditingController(text: '${widget.template.serviceCharge}');
+    _rulesCtrl = TextEditingController(text: widget.template.houseRules);
     _durationMonths = widget.template.leaseDurationMonths;
     _noticeDays = widget.template.noticeDays;
     _paymentMethod = widget.template.paymentMethod;
+    _paymentWindow = widget.template.paymentWindow;
+    _tenantPreference = widget.template.tenantPreference;
     _tenantPaysUtilities = widget.template.tenantPaysUtilities;
     _renewalByMutualAgreement = widget.template.renewalByMutualAgreement;
   }
@@ -952,6 +1300,7 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
     _rentCtrl.dispose();
     _depositCtrl.dispose();
     _serviceCtrl.dispose();
+    _rulesCtrl.dispose();
     super.dispose();
   }
 
@@ -963,9 +1312,31 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
       'Mobile Financial Service',
       'Cash Handover',
     ];
+    const paymentWindows = [
+      '1st to 5th',
+      '1st to 7th',
+      '1st to 10th',
+      'Last day of month',
+    ];
+    const preferences = [
+      'Any',
+      'Family',
+      'Bachelor',
+      'Students',
+      'Corporate',
+    ];
+    const durations = [1, 2, 3, 6, 12, 18, 24, 36];
+    const noticeOptions = [15, 30, 60, 90];
+
     final effectiveMethod = paymentMethods.contains(_paymentMethod)
         ? _paymentMethod
         : paymentMethods.first;
+    final effectiveWindow = paymentWindows.contains(_paymentWindow)
+        ? _paymentWindow
+        : paymentWindows.first;
+    final effectivePreference = preferences.contains(_tenantPreference)
+        ? _tenantPreference
+        : preferences.first;
 
     return AlertDialog(
       title: Text('Edit Template • ${widget.template.propertyTitle}'),
@@ -1002,7 +1373,7 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<int>(
-              initialValue: [6, 12, 18, 24, 36].contains(_durationMonths)
+              initialValue: durations.contains(_durationMonths)
                   ? _durationMonths
                   : 12,
               isExpanded: true,
@@ -1010,9 +1381,12 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
                 labelText: 'Lease Duration',
                 border: OutlineInputBorder(),
               ),
-              items: const [6, 12, 18, 24, 36]
+              items: durations
                   .map(
-                    (m) => DropdownMenuItem(value: m, child: Text('$m months')),
+                    (m) => DropdownMenuItem(
+                      value: m,
+                      child: Text('$m ${m == 1 ? 'month' : 'months'}'),
+                    ),
                   )
                   .toList(),
               onChanged: (v) {
@@ -1021,7 +1395,7 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<int>(
-              initialValue: [30, 60, 90].contains(_noticeDays)
+              initialValue: noticeOptions.contains(_noticeDays)
                   ? _noticeDays
                   : 30,
               isExpanded: true,
@@ -1029,13 +1403,28 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
                 labelText: 'Notice Period',
                 border: OutlineInputBorder(),
               ),
-              items: const [30, 60, 90]
+              items: noticeOptions
                   .map(
                     (d) => DropdownMenuItem(value: d, child: Text('$d days')),
                   )
                   .toList(),
               onChanged: (v) {
                 if (v != null) setState(() => _noticeDays = v);
+              },
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: effectiveWindow,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Rent Payment Window',
+                border: OutlineInputBorder(),
+              ),
+              items: paymentWindows
+                  .map((w) => DropdownMenuItem(value: w, child: Text(w)))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _paymentWindow = v);
               },
             ),
             const SizedBox(height: 10),
@@ -1052,6 +1441,31 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
               onChanged: (v) {
                 if (v != null) setState(() => _paymentMethod = v);
               },
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: effectivePreference,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Tenant Preference',
+                border: OutlineInputBorder(),
+              ),
+              items: preferences
+                  .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _tenantPreference = v);
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _rulesCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'House Rules / Custom Clauses',
+                hintText: 'e.g. No subletting; quiet hours after 11 PM',
+                border: OutlineInputBorder(),
+              ),
             ),
             const SizedBox(height: 6),
             SwitchListTile(
@@ -1100,6 +1514,9 @@ class _EditTemplateDialogState extends State<_EditTemplateDialog> {
                 leaseDurationMonths: _durationMonths,
                 noticeDays: _noticeDays,
                 paymentMethod: effectiveMethod,
+                paymentWindow: effectiveWindow,
+                tenantPreference: effectivePreference,
+                houseRules: _rulesCtrl.text.trim(),
                 tenantPaysUtilities: _tenantPaysUtilities,
                 renewalByMutualAgreement: _renewalByMutualAgreement,
               ),

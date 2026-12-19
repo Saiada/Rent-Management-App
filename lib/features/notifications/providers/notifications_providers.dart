@@ -3,14 +3,39 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/constants/demo_account.dart';
 import '../../../core/models/auth_models.dart';
 import '../../../core/routing/app_router.dart';
 import '../../../core/services/firebase_bootstrap.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/services/runtime_env.dart';
 import '../../auth/providers/auth_providers.dart';
+
+String formatNotificationTime(
+  int? millis,
+  String fallback, {
+  DateTime? now,
+}) {
+  if (millis == null || millis <= 0) {
+    return fallback.isNotEmpty ? fallback : 'Earlier';
+  }
+  final refNow = now ?? DateTime.now();
+  final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+  final diff = refNow.difference(dt);
+  if (diff.inSeconds < 60) return 'Just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+  if (diff.inHours < 24 && dt.day == refNow.day) return '${diff.inHours}h ago';
+  final yesterday = refNow.subtract(const Duration(days: 1));
+  if (dt.year == yesterday.year &&
+      dt.month == yesterday.month &&
+      dt.day == yesterday.day) {
+    return 'Yesterday';
+  }
+  return DateFormat('dd MMM, hh:mm a').format(dt);
+}
 
 // NEW UPDATE (Feedback #4 - Live In-App Notifications Synced with Local Notifications)
 class InAppNotificationItem {
@@ -22,6 +47,7 @@ class InAppNotificationItem {
   final int leasesTab;
   // NEW UPDATE (Feedback #4 - Open Tenant History directly on target tab)
   final int historyTab;
+  final int? createdAtMillis;
 
   const InAppNotificationItem({
     required this.id,
@@ -31,7 +57,11 @@ class InAppNotificationItem {
     this.route = AppRoutes.notifications,
     this.leasesTab = 0,
     this.historyTab = 0,
+    this.createdAtMillis,
   });
+
+  String get displayTimeLabel =>
+      formatNotificationTime(createdAtMillis, timeLabel);
 
   factory InAppNotificationItem.fromJson(Map<String, dynamic> json) =>
       InAppNotificationItem(
@@ -42,6 +72,7 @@ class InAppNotificationItem {
         route: json['route'] as String? ?? AppRoutes.notifications,
         leasesTab: (json['leasesTab'] as num?)?.toInt() ?? 0,
         historyTab: (json['historyTab'] as num?)?.toInt() ?? 0,
+        createdAtMillis: (json['createdAtMillis'] as num?)?.toInt(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -52,6 +83,7 @@ class InAppNotificationItem {
         'route': route,
         'leasesTab': leasesTab,
         'historyTab': historyTab,
+        if (createdAtMillis != null) 'createdAtMillis': createdAtMillis,
       };
 }
 
@@ -146,36 +178,71 @@ class InAppNotificationsNotifier
   bool _cachedIsDemo = true;
   String _cachedUserKey = 'guest|tenant';
   late InAppNotificationsStore _cachedStore;
-  final Set<String> _syncedRemoteUids = {};
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _remoteSub;
 
-  Future<void> _hydrateRemoteNotifications({
+  void _listenRemoteNotifications({
     required String uid,
     required String userKey,
     required List<InAppNotificationItem> seeded,
     required bool Function() isDisposed,
-  }) async {
+  }) {
+    _remoteSub?.cancel();
+    _remoteSub = null;
+    var isInitialSnapshot = true;
     try {
-      final snap = await FirebaseFirestore.instance
+      _remoteSub = FirebaseFirestore.instance
           .collection('notifications')
           .where('recipientUid', isEqualTo: uid)
-          .get();
-      if (isDisposed() || snap.docs.isEmpty) return;
-      for (final doc in snap.docs) {
-        final d = doc.data();
-        _cachedStore.add(
-          userKey,
-          InAppNotificationItem(
-            id: doc.id,
-            title: d['title'] as String? ?? 'Notification',
-            body: d['body'] as String? ?? '',
-            timeLabel: d['timeLabel'] as String? ?? 'Earlier',
-            route: d['route'] as String? ?? AppRoutes.notifications,
-            leasesTab: (d['leasesTab'] as num?)?.toInt() ?? 0,
-            historyTab: (d['historyTab'] as num?)?.toInt() ?? 0,
-          ),
-        );
-      }
-      state = [..._cachedStore.customFor(userKey), ...seeded];
+          .snapshots()
+          .listen(
+        (snap) {
+          if (isDisposed()) return;
+          for (final doc in snap.docs) {
+            final d = doc.data();
+            final ts = d['createdAt'];
+            final millis = (d['createdAtMillis'] as num?)?.toInt() ??
+                (ts is Timestamp ? ts.millisecondsSinceEpoch : null);
+            _cachedStore.add(
+              userKey,
+              InAppNotificationItem(
+                id: doc.id,
+                title: d['title'] as String? ?? 'Notification',
+                body: d['body'] as String? ?? '',
+                timeLabel: d['timeLabel'] as String? ?? 'Earlier',
+                route: d['route'] as String? ?? AppRoutes.notifications,
+                leasesTab: (d['leasesTab'] as num?)?.toInt() ?? 0,
+                historyTab: (d['historyTab'] as num?)?.toInt() ?? 0,
+                createdAtMillis: millis,
+              ),
+            );
+          }
+
+          if (!isInitialSnapshot) {
+            final notifService = ref.read(notificationServiceProvider);
+            for (final change in snap.docChanges) {
+              if (change.type == DocumentChangeType.added) {
+                final d = change.doc.data();
+                if (d != null && d['isRead'] != true) {
+                  unawaited(
+                    notifService.showReminderNotification(
+                      id: change.doc.id.hashCode & 0x7fffffff,
+                      title: d['title'] as String? ?? 'Rentley Update',
+                      body: d['body'] as String? ?? '',
+                    ),
+                  );
+                }
+              }
+            }
+          }
+          isInitialSnapshot = false;
+
+          final merged = [..._cachedStore.customFor(userKey), ...seeded]
+            ..sort((a, b) =>
+                (b.createdAtMillis ?? 0).compareTo(a.createdAtMillis ?? 0));
+          state = merged;
+        },
+        onError: (_) {},
+      );
     } catch (_) {
       // Non-fatal if offline or guest.
     }
@@ -256,8 +323,14 @@ class InAppNotificationsNotifier
       isOwner: identity.isOwner,
     );
 
+    _remoteSub?.cancel();
+    _remoteSub = null;
     var disposed = false;
-    ref.onDispose(() => disposed = true);
+    ref.onDispose(() {
+      disposed = true;
+      _remoteSub?.cancel();
+      _remoteSub = null;
+    });
 
     if (!store.isHydrated) {
       unawaited(store.hydrate().then((changed) {
@@ -270,14 +343,13 @@ class InAppNotificationsNotifier
     if (!isFlutterTest &&
         FirebaseBootstrap.isReady &&
         !identity.isDemo &&
-        identity.uid.isNotEmpty &&
-        _syncedRemoteUids.add(identity.uid)) {
-      unawaited(_hydrateRemoteNotifications(
+        identity.uid.isNotEmpty) {
+      _listenRemoteNotifications(
         uid: identity.uid,
         userKey: identity.userKey,
         seeded: seeded,
         isDisposed: () => disposed,
-      ));
+      );
     }
 
     return [...store.customFor(identity.userKey), ...seeded];
@@ -290,6 +362,7 @@ class InAppNotificationsNotifier
     int leasesTab = 0,
     int historyTab = 0,
   }) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     final item = InAppNotificationItem(
       id: 'notif-${DateTime.now().microsecondsSinceEpoch}',
       title: title,
@@ -298,6 +371,7 @@ class InAppNotificationsNotifier
       route: route,
       leasesTab: leasesTab,
       historyTab: historyTab,
+      createdAtMillis: nowMs,
     );
     _cachedStore.add(_cachedUserKey, item);
     state = [item, ...state.where((existing) => existing.id != item.id)];

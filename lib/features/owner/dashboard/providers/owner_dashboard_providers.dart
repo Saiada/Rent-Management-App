@@ -76,14 +76,29 @@ final ownerDashboardSummaryProvider =
   final leases = leasesAsync.valueOrNull ?? const OwnerLeasesWorkspace();
   final pays = paysAsync.valueOrNull ?? const [];
 
-  final occupied = props.where((p) => p.occupied).toList();
-  final vacantCount = props.length - occupied.length;
-  final expected = occupied.fold<int>(0, (s, p) => s + p.monthlyRent);
+  final activePropIds = leases.activeLeases.map((l) => l.propertyId).toSet();
+  final occupied = props
+      .where((p) => p.occupied || activePropIds.contains(p.id))
+      .toList();
+  final occupiedCount = occupied.length > leases.activeLeases.length
+      ? occupied.length
+      : leases.activeLeases.length;
+  final vacantCount = (props.length - occupiedCount).clamp(0, props.length);
+  final expectedByProp = <String, int>{
+    for (final p in occupied) p.id: p.monthlyRent + p.serviceCharge,
+  };
+  for (final l in leases.activeLeases) {
+    expectedByProp[l.propertyId] = l.monthlyRent + l.serviceCharge;
+  }
+  final expected = expectedByProp.values.fold<int>(0, (s, v) => s + v);
 
-  final pendingPays =
-      pays.where((p) => p.status == OwnerPaymentStatus.pending).toList();
-  final confirmedPays =
-      pays.where((p) => p.status == OwnerPaymentStatus.confirmed).toList();
+  final incomingPays = pays.where((p) => !p.isDepositReturn).toList();
+  final pendingPays = incomingPays
+      .where((p) => p.status == OwnerPaymentStatus.pending)
+      .toList();
+  final confirmedPays = incomingPays
+      .where((p) => p.status == OwnerPaymentStatus.confirmed)
+      .toList();
   final pendingAmount = pendingPays.fold<int>(0, (s, p) => s + p.amount);
   final collectedAmount = confirmedPays.fold<int>(0, (s, p) => s + p.amount);
 
@@ -119,7 +134,7 @@ final ownerDashboardSummaryProvider =
   return AsyncData(
     OwnerDashboardSummary(
       totalProperties: props.length,
-      occupiedUnits: occupied.length,
+      occupiedUnits: occupiedCount,
       vacantUnits: vacantCount,
       monthlyExpected: expected,
       monthlyCollected: collectedAmount,

@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
+import '../../../../core/constants/demo_account.dart';
 import '../../../../core/models/application_model.dart';
 import '../../../../core/models/tenant_history_models.dart';
 import '../../../../core/services/firebase_bootstrap.dart';
@@ -52,6 +56,10 @@ final tenantHistoryProvider =
 );
 
 class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _appsSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _agreementsSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _paymentsSub;
+
   TenantHistorySessionStore get _session =>
       ref.read(tenantHistorySessionStoreProvider);
 
@@ -117,6 +125,42 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final scope = ref.watch(_historyScopeProvider);
     ref.watch(tenantHistorySessionStoreProvider);
     final repo = ref.watch(tenantHistoryRepositoryProvider);
+    _appsSub?.cancel();
+    _agreementsSub?.cancel();
+    _paymentsSub?.cancel();
+    if (!isFlutterTest &&
+        FirebaseBootstrap.isReady &&
+        !isDemoAccount(scope.email) &&
+        scope.id.isNotEmpty) {
+      Future<void> silentReload() async {
+        try {
+          final latest = await repo.getHistory(scope.id, email: scope.email);
+          state = AsyncData(_applySessionChanges(scope.id, latest));
+        } catch (_) {}
+      }
+
+      final db = FirebaseFirestore.instance;
+      _appsSub = db
+          .collection('applications')
+          .where('tenantId', isEqualTo: scope.id)
+          .snapshots()
+          .listen((_) => silentReload());
+      _agreementsSub = db
+          .collection('agreements')
+          .where('tenantId', isEqualTo: scope.id)
+          .snapshots()
+          .listen((_) => silentReload());
+      _paymentsSub = db
+          .collection('payments')
+          .where('tenantId', isEqualTo: scope.id)
+          .snapshots()
+          .listen((_) => silentReload());
+      ref.onDispose(() {
+        _appsSub?.cancel();
+        _agreementsSub?.cancel();
+        _paymentsSub?.cancel();
+      });
+    }
     final data = await repo.getHistory(scope.id, email: scope.email);
     return _applySessionChanges(scope.id, data);
   }
@@ -137,7 +181,12 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final user = ref.read(authStateProvider).value?.user;
     final tenantId = user?.id ?? 'tenant-demo-001';
     final repo = ref.read(tenantHistoryRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
+    TenantHistoryData current;
+    try {
+      current = state.valueOrNull ?? await future;
+    } catch (_) {
+      current = const TenantHistoryData();
+    }
     final active = current.activeLease;
     final endLabel = active == null
         ? null
@@ -166,7 +215,12 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   Future<void> cancelRequestedLease(String requestId) async {
     final tenantId = ref.read(historyTenantIdProvider);
     final repo = ref.read(tenantHistoryRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
+    TenantHistoryData current;
+    try {
+      current = state.valueOrNull ?? await future;
+    } catch (_) {
+      current = const TenantHistoryData();
+    }
     await repo.cancelApplication(requestId: requestId, tenantId: tenantId);
     _session.cancelledByTenant
         .putIfAbsent(tenantId, () => <String>{})
@@ -178,9 +232,61 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
   Future<void> submitVacateNotice() async {
     final tenantId = ref.read(historyTenantIdProvider);
     final repo = ref.read(tenantHistoryRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
+    TenantHistoryData current;
+    try {
+      current = state.valueOrNull ?? await future;
+    } catch (_) {
+      current = const TenantHistoryData();
+    }
     await repo.submitVacateNotice(tenantId);
     _session.vacateNoticeByTenant[tenantId] = true;
+    state = AsyncData(_applySessionChanges(tenantId, current));
+  }
+
+  Future<String?> confirmApprovedLease(String requestId) async {
+    final user = ref.read(authStateProvider).value?.user;
+    final tenantId = user?.id ?? 'tenant-demo-001';
+    final repo = ref.read(tenantHistoryRepositoryProvider);
+    TenantHistoryData current;
+    try {
+      current = state.valueOrNull ?? await future;
+    } catch (_) {
+      current = const TenantHistoryData();
+    }
+    if (current.activeLease != null && !current.vacateNoticeSubmitted) {
+      return 'One Active Lease Rule: Please submit your 2-month Notice to Vacate on your current active lease (${current.activeLease!.title}) before confirming a new lease.';
+    }
+    final err = await repo.confirmOwnerApproval(
+      requestId: requestId,
+      tenantId: tenantId,
+      tenantName: user?.fullName ?? 'Tenant',
+      tenantEmail: user?.email ?? '',
+      tenantPhone: user?.phone ?? '',
+      tenantNid: user?.nid?.nidNumber ?? '',
+    );
+    if (err != null) return err;
+    _session.acceptedCounterByTenant
+        .putIfAbsent(tenantId, () => <String>{})
+        .add(requestId);
+    state = AsyncData(_applySessionChanges(tenantId, current));
+    await refresh();
+    ref.invalidate(tenantDashboardProvider);
+    return null;
+  }
+
+  Future<void> declineApprovedLease(String requestId) async {
+    final tenantId = ref.read(historyTenantIdProvider);
+    final repo = ref.read(tenantHistoryRepositoryProvider);
+    TenantHistoryData current;
+    try {
+      current = state.valueOrNull ?? await future;
+    } catch (_) {
+      current = const TenantHistoryData();
+    }
+    await repo.declineOwnerApproval(requestId: requestId, tenantId: tenantId);
+    _session.cancelledByTenant
+        .putIfAbsent(tenantId, () => <String>{})
+        .add(requestId);
     state = AsyncData(_applySessionChanges(tenantId, current));
   }
 
@@ -191,7 +297,12 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final user = ref.read(authStateProvider).value?.user;
     final tenantId = user?.id ?? 'tenant-demo-001';
     final repo = ref.read(tenantHistoryRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
+    TenantHistoryData current;
+    try {
+      current = state.valueOrNull ?? await future;
+    } catch (_) {
+      current = const TenantHistoryData();
+    }
     if (current.activeLease != null && !current.vacateNoticeSubmitted) {
       return 'One Active Lease Rule: Please submit your 2-month Notice to Vacate on your current active lease (${current.activeLease!.title}) before accepting a new lease counter-offer.';
     }
@@ -223,7 +334,12 @@ class TenantHistoryNotifier extends AsyncNotifier<TenantHistoryData> {
     final tenantId = user?.id ?? 'tenant-demo-001';
     final tenantName = user?.fullName ?? 'Tenant';
     final repo = ref.read(tenantHistoryRepositoryProvider);
-    final current = state.valueOrNull ?? await future;
+    TenantHistoryData current;
+    try {
+      current = state.valueOrNull ?? await future;
+    } catch (_) {
+      current = const TenantHistoryData();
+    }
     final msg = LeaseNegotiationMessage(
       senderRole: 'tenant',
       senderName: tenantName,

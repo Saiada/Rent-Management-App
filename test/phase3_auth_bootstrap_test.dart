@@ -43,6 +43,9 @@ void main() {
         backImagePath: '/tmp/back.jpg',
         address: 'House 22, Road 11, Banani, Dhaka 1213',
       ),
+      hasActiveLease: true,
+      activeLeaseTitle: 'Emerald Park Flat 4B',
+      vacateNoticeSubmitted: true,
     );
 
     final roundTrip = AppUser.fromJson(original.toJson());
@@ -53,10 +56,19 @@ void main() {
     expect(roundTrip.profileSetupComplete, isTrue);
     expect(roundTrip.nid?.nidNumber, '19922695847000182');
     expect(roundTrip.nid?.address, 'House 22, Road 11, Banani, Dhaka 1213');
+    expect(roundTrip.hasActiveLease, isTrue);
+    expect(roundTrip.activeLeaseTitle, 'Emerald Park Flat 4B');
+    expect(roundTrip.vacateNoticeSubmitted, isTrue);
 
-    final switched = roundTrip.copyWith(accountType: AccountType.tenant);
+    final switched = roundTrip.copyWith(
+      id: 'uid-991-rebound',
+      accountType: AccountType.tenant,
+      vacateNoticeSubmitted: false,
+    );
+    expect(switched.id, 'uid-991-rebound');
     expect(switched.accountType, AccountType.tenant);
     expect(switched.effectiveRoles.length, 2);
+    expect(switched.vacateNoticeSubmitted, isFalse);
   });
 
   test('InAppNotificationsNotifier persists across ProviderContainer rebuilds',
@@ -178,5 +190,49 @@ void main() {
     expect(signedIn.fullName, isNot('rafiun7'));
     expect(signedIn.phone, '01712345678');
     expect(signedIn.accountType, AccountType.propertyOwner);
+  });
+
+  test('formatNotificationTime returns relevant relative time labels', () {
+    final now = DateTime(2026, 12, 14, 14, 0);
+    expect(
+      formatNotificationTime(
+        now.subtract(const Duration(seconds: 25)).millisecondsSinceEpoch,
+        'Just now',
+        now: now,
+      ),
+      'Just now',
+    );
+    expect(
+      formatNotificationTime(
+        now.subtract(const Duration(minutes: 12)).millisecondsSinceEpoch,
+        'Just now',
+        now: now,
+      ),
+      '12m ago',
+    );
+    expect(
+      formatNotificationTime(
+        now.subtract(const Duration(hours: 3)).millisecondsSinceEpoch,
+        'Just now',
+        now: now,
+      ),
+      '3h ago',
+    );
+    expect(
+      formatNotificationTime(
+        DateTime(2026, 12, 13, 18, 0).millisecondsSinceEpoch,
+        'Just now',
+        now: now,
+      ),
+      'Yesterday',
+    );
+    expect(
+      formatNotificationTime(
+        DateTime(2026, 12, 10, 9, 30).millisecondsSinceEpoch,
+        'Just now',
+        now: now,
+      ),
+      '10 Dec, 09:30 AM',
+    );
   });
 }

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/formatters.dart';
 import '../../../../core/models/owner_workspace_models.dart';
 import '../../../../core/theme/colors.dart';
+import '../../../auth/providers/auth_providers.dart';
 
-class OwnerLeaseDetailScreen extends StatelessWidget {
+class OwnerLeaseDetailScreen extends ConsumerWidget {
   final OwnerActiveLease lease;
 
   const OwnerLeaseDetailScreen({super.key, required this.lease});
@@ -19,8 +21,11 @@ class OwnerLeaseDetailScreen extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final ownerName =
+        (ref.watch(authStateProvider).value?.user?.fullName ?? '').trim();
+    final ownerDisplay = ownerName.isNotEmpty ? ownerName : 'Verified Owner';
     final totalDue = lease.monthlyRent + lease.serviceCharge;
     final months =
         ((lease.endDate.difference(lease.startDate).inDays) / 30).round();
@@ -241,7 +246,7 @@ class OwnerLeaseDetailScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   _signatureTile(
                     scheme,
-                    role: 'Property Owner',
+                    role: 'Owner ($ownerDisplay)',
                     status: 'Signed & Approved • ${_fmtDate(lease.startDate)}',
                   ),
                   const SizedBox(height: 8),

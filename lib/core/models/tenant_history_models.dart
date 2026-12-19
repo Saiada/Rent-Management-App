@@ -1,29 +1,45 @@
 // NEW UPDATE (Mini Phase 4.1 - Negotiation thread model)
 import 'application_model.dart';
 
-enum PaymentStatusKind { pending, approved, cashConfirmed }
+enum PaymentStatusKind { pending, approved, cashConfirmed, rejected }
 
 class ActiveLeaseInfo {
+  final String agreementId;
+  final String propertyId;
   final String title;
   final String address;
+  final String ownerId;
   final String landlordName;
+  final String ownerPhone;
   final double landlordRating;
   final String photoUrl;
   final int monthlyRent;
+  final int serviceCharge;
   final int escrowDeposit;
   final DateTime leaseStart;
   final DateTime leaseEnd;
+  final int noticeDays;
+  final String paymentMethod;
+  final bool vacateAcceptedByOwner;
 
   const ActiveLeaseInfo({
+    this.agreementId = '',
+    this.propertyId = '',
     required this.title,
     required this.address,
+    this.ownerId = '',
     required this.landlordName,
+    this.ownerPhone = '',
     required this.landlordRating,
     required this.photoUrl,
     required this.monthlyRent,
+    this.serviceCharge = 0,
     required this.escrowDeposit,
     required this.leaseStart,
     required this.leaseEnd,
+    this.noticeDays = 60,
+    this.paymentMethod = 'bKash / Bank Transfer',
+    this.vacateAcceptedByOwner = false,
   });
 
   int get totalMonths =>
@@ -55,6 +71,7 @@ class PaymentHistoryItem {
   final String methodLabel;
   final bool isCash;
   final PaymentStatusKind status;
+  final String rejectionReason;
 
   const PaymentHistoryItem({
     required this.id,
@@ -63,6 +80,7 @@ class PaymentHistoryItem {
     required this.methodLabel,
     required this.isCash,
     required this.status,
+    this.rejectionReason = '',
   });
 }
 
@@ -72,8 +90,10 @@ enum LeaseRequestStatus {
   pending,
   negotiating,
   counterOffer,
+  ownerApproved,
   cancelled,
   approved,
+  completed,
   rejected,
 }
 
@@ -84,6 +104,7 @@ class RequestedLeaseItem {
   final String address;
   final String ownerId;
   final String landlordName;
+  final String ownerPhone;
   final int monthlyRent;
   final String requestedAtLabel;
   final String? note;
@@ -95,6 +116,7 @@ class RequestedLeaseItem {
   // NEW UPDATE (Mini Phase 4.1 - Phone Privacy & Negotiation Thread)
   final bool sharePhoneBeforeApproval;
   final List<LeaseNegotiationMessage> messages;
+  final int createdAtMillis;
 
   const RequestedLeaseItem({
     required this.id,
@@ -103,6 +125,7 @@ class RequestedLeaseItem {
     required this.address,
     required this.ownerId,
     required this.landlordName,
+    this.ownerPhone = '',
     required this.monthlyRent,
     required this.requestedAtLabel,
     this.note,
@@ -112,22 +135,26 @@ class RequestedLeaseItem {
     this.counterOfferNote,
     this.sharePhoneBeforeApproval = false,
     this.messages = const [],
+    this.createdAtMillis = 0,
   });
 
   // UPDATED SECTION (Mini Phase 2.1 - Counter-offer cancellable)
   bool get canCancel =>
       status == LeaseRequestStatus.pending ||
       status == LeaseRequestStatus.negotiating ||
-      status == LeaseRequestStatus.counterOffer;
+      status == LeaseRequestStatus.counterOffer ||
+      status == LeaseRequestStatus.ownerApproved;
 
   RequestedLeaseItem copyWith({
     LeaseRequestStatus? status,
+    String? ownerPhone,
     String? note,
     String? requestedMoveInMonth,
     int? counterOfferRent,
     String? counterOfferNote,
     bool? sharePhoneBeforeApproval,
     List<LeaseNegotiationMessage>? messages,
+    int? createdAtMillis,
   }) =>
       RequestedLeaseItem(
         id: id,
@@ -136,6 +163,7 @@ class RequestedLeaseItem {
         address: address,
         ownerId: ownerId,
         landlordName: landlordName,
+        ownerPhone: ownerPhone ?? this.ownerPhone,
         monthlyRent: monthlyRent,
         requestedAtLabel: requestedAtLabel,
         note: note ?? this.note,
@@ -146,6 +174,7 @@ class RequestedLeaseItem {
         sharePhoneBeforeApproval:
             sharePhoneBeforeApproval ?? this.sharePhoneBeforeApproval,
         messages: messages ?? this.messages,
+        createdAtMillis: createdAtMillis ?? this.createdAtMillis,
       );
 }
 

@@ -53,7 +53,7 @@ class NotificationsScreen extends ConsumerWidget {
                     ),
                     subtitle: Text(item.body),
                     trailing: Text(
-                      item.timeLabel,
+                      item.displayTimeLabel,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
