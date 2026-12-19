@@ -626,7 +626,8 @@ Rent-Management-App-main/
 ├── assets/                          # logo.png, app_icon.png, google_logo.png, welcome_rental.jpeg
 ├── docs/                            # Final Report, Testing Report, Firebase/Git/Team guides & store assets
 │   ├── play_store_assets/           # 1024x1024 icon, 1024x500 feature graphic, listing copy, screenshots/
-│   ├── FINAL_PROJECT_REPORT.md
+│   ├── media/                       # live walkthrough 
+│   ├── screenshots
 │   ├── TESTING_REPORT.md
 │   ├── FIREBASE_SETUP.md
 │   ├── GIT_WORKFLOW.md
