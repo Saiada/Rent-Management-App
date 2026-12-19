@@ -168,7 +168,7 @@ rentley_app/
 | :--- | :--- | :--- | :--- |
 | **Saiada** | **Phase 1 — Tenant Frontend** | 5-tab Tenant Shell, Dashboard, Browse, Property Detail, Lease Review, History, Payments UI, Theme & Shared Widgets | `[@saiada-github-handle]` |
 | **Hrishika** | **Phase 2 — Owner Frontend** | 5-tab Owner Shell, Owner Dashboard, Properties & Add Property UI, Lease Templates, Tenant Search, Owner Payments & Reminders UI | `[@hrishika-github-handle]` |
-| **Rafi** | **Phases 3, 5 & 7 — NID OCR, Leases, Sync & Testing/Deploy** | Google ML Kit NID OCR (`NidOcrService`), Biometrics, Spark Blob Media, Canonical Property/Lease Mappers, Handover/Vacate Sync, Branding, Repo Cleanup, Test Suite & APK Build | `[@rafi-github-handle]` |
+| **Rafi** | **Phases 3, 5 & 7 — NID OCR, Leases, Sync & Testing/Deploy** | Google ML Kit NID OCR (`NidOcrService`), Biometrics for future update, Spark Blob Media, Canonical Property/Lease Mappers, Handover/Vacate Sync, Branding, Repo Cleanup, Test Suite & APK Build | `[@rafi-github-handle]` |
 | **Samia** | **Phases 4 & 6 — Auth, Notifications, Payments, Ratings & Security Rules** | Email/Google Auth + Role Switch, `fullName` persistence, Real-Time & Android 13+ Notifications, Bidirectional Rent/Deposit Return Flows, Mutual Ratings & Trust Score, 728-line `firestore.rules` | `[@samia-github-handle]` |
 
 ---
